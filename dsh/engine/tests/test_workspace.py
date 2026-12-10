@@ -86,3 +86,22 @@ def test_git_worktree_merge_archive(ws: Workspace):
     archived = ws.archive("autosci/test")
     assert Path(archived["bundle"]).exists()
     assert archived["tag"] == "autosci/test"
+
+
+def test_publish_to_local_bare_remote(ws: Workspace):
+    _git(ws, "init")
+    _git(ws, "config", "user.email", "test@example.com")
+    _git(ws, "config", "user.name", "Test")
+    _git(ws, "add", "-A")
+    _git(ws, "commit", "-m", "baseline")
+    bare = ws.project.parent / (ws.project.name + "-remote.git")
+    subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
+    _git(ws, "remote", "add", "origin", str(bare))
+    branch = ws.git_state()["branch"]
+    from dsh.engine import git_ops
+    pushed = git_ops.push(ws.project, branch)
+    assert pushed["pushed"] is True
+    listed = subprocess.run(["git", "-C", str(bare), "branch", "--list", branch],
+                            capture_output=True, text=True)
+    assert branch in listed.stdout
+
