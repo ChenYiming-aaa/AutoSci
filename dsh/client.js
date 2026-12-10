@@ -237,160 +237,530 @@ window.__ModuleLoader__.load({
     }
 
     const KIND_COLORS = {
-      papers: '#38bdf8', concepts: '#a78bfa', topics: '#34d399', people: '#fbbf24',
-      ideas: '#f472b6', methods: '#fb923c', experiments: '#22d3ee',
-      Summary: '#e2e8f0', foundations: '#94a3b8',
+      papers: '#4A90D9', concepts: '#EC4899', topics: '#E67E22', people: '#2ECC71',
+      ideas: '#F39C12', experiments: '#E74C3C', methods: '#84CC16',
+      Summary: '#1ABC9C', foundations: '#95A5A6',
     }
 
-    const EDGE_COLORS = {
-      uses_concept: '#38bdf8', addresses_gap: '#f472b6', tested_by: '#22d3ee',
-      supports: '#34d399', contradicts: '#f87171', related_to: '#a78bfa',
+    const ENTITY_LABELS = {
+      papers: 'Papers', concepts: 'Concepts', topics: 'Topics', people: 'People',
+      ideas: 'Ideas', experiments: 'Experiments', methods: 'Methods',
+      Summary: 'Summary', foundations: 'Foundations',
+    }
+    const sectionTitle = { margin: '12px 0 5px', fontSize: 12 }
+    const rowStyle = { display: 'flex', alignItems: 'center', gap: 6, padding: '2px 0', cursor: 'pointer' }
+    const ENTITY_TYPES = ['papers', 'concepts', 'topics', 'people', 'ideas', 'experiments', 'methods', 'Summary', 'foundations']
+    const EDGE_WORKFLOW_COLORS = {
+      ingest: '#5B8BD9', evidence: '#59C189', experiment: '#E6A23C', idea: '#F5A623',
+      citation: '#7B8AB8', provenance: '#999999', frontmatter: '#B8B8C8',
+    }
+    const EDGE_CATEGORY_GROUPS = {
+      'Citations': ['cites'],
+      'Paper relations': ['same_problem_as', 'similar_method_to', 'builds_on', 'challenges'],
+      'Paper ↔ Concept': ['introduces_concept', 'uses_concept', 'extends_concept', 'critiques_concept',
+        'fm_concepts_key_papers', 'fm_concepts_related_concepts', 'fm_concepts_linked_ideas', 'fm_concepts_parent_topic'],
+      'Method genealogy': ['fm_methods_source_papers', 'fm_methods_parent_methods', 'fm_methods_child_methods', 'fm_methods_realizes_concepts'],
+      'Topics & People': ['fm_topics_key_papers', 'fm_topics_key_people', 'fm_topics_related_topics', 'fm_topics_linked_ideas', 'fm_Summary_key_topics'],
+      'Workflow (ideas / experiments)': ['fm_experiments_linked_idea', 'fm_experiments_evaluates_methods', 'fm_ideas_origin_gaps',
+        'fm_ideas_linked_experiments', 'supports', 'contradicts', 'tested_by', 'invalidates', 'addresses_gap', 'derived_from', 'inspired_by'],
+    }
+    const EDGE_PRESETS = {
+      'Citations': ['Citations'],
+      'Methods': ['Method genealogy', 'Paper ↔ Concept'],
+      'Ideas': ['Workflow (ideas / experiments)'],
+      'People': ['Topics & People'],
+      'Concepts': ['Paper ↔ Concept'],
+      'All': Object.keys(EDGE_CATEGORY_GROUPS),
+    }
+    const EDGE_TYPE_WORKFLOW = {
+      same_problem_as: 'ingest', similar_method_to: 'ingest', builds_on: 'ingest', challenges: 'ingest',
+      introduces_concept: 'ingest', uses_concept: 'ingest', extends_concept: 'ingest', critiques_concept: 'ingest',
+      cites: 'citation', supports: 'evidence', contradicts: 'evidence', tested_by: 'experiment',
+      invalidates: 'experiment', addresses_gap: 'idea', inspired_by: 'idea', derived_from: 'provenance',
+    }
+    const EDGE_SYMMETRIC = new Set(['same_problem_as', 'similar_method_to'])
+
+    function edgeWorkflow(type) {
+      if (EDGE_TYPE_WORKFLOW[type]) return EDGE_TYPE_WORKFLOW[type]
+      if (String(type || '').startsWith('fm_')) return 'frontmatter'
+      return 'provenance'
+    }
+    function edgeColor(type) {
+      return EDGE_WORKFLOW_COLORS[edgeWorkflow(type)] || '#999999'
+    }
+    function shortRef(id) {
+      const rest = String(id || '').split('/').slice(1).join('/')
+      return rest.length > 28 ? `${rest.slice(0, 26)}…` : rest
+    }
+    function neighborsOf(id, edges) {
+      const out = new Set()
+      for (const edge of edges) {
+        if (edge.from === id) out.add(edge.to)
+        if (edge.to === id) out.add(edge.from)
+      }
+      return out
+    }
+    function bfsSet(start, depth, edges) {
+      const nodes = new Set([start])
+      let frontier = new Set([start])
+      for (let step = 0; step < depth; step++) {
+        const next = new Set()
+        for (const id of frontier) {
+          for (const neighbor of neighborsOf(id, edges)) {
+            if (!nodes.has(neighbor)) { nodes.add(neighbor); next.add(neighbor) }
+          }
+        }
+        frontier = next
+        if (!frontier.size) break
+      }
+      const picked = new Set()
+      for (const edge of edges) {
+        if (nodes.has(edge.from) && nodes.has(edge.to)) picked.add(edge)
+      }
+      return { nodes, edges: picked }
+    }
+    function findPaths(start, end, edges, maxDepth = 4, maxPaths = 20) {
+      const adjacency = new Map()
+      for (const edge of edges) {
+        if (!adjacency.has(edge.from)) adjacency.set(edge.from, new Set())
+        if (!adjacency.has(edge.to)) adjacency.set(edge.to, new Set())
+        adjacency.get(edge.from).add(edge.to)
+        adjacency.get(edge.to).add(edge.from)
+      }
+      const paths = []
+      const stack = [{ node: start, path: [start], visited: new Set([start]) }]
+      while (stack.length && paths.length < maxPaths) {
+        const current = stack.pop()
+        if (current.path.length > maxDepth + 1) continue
+        for (const next of adjacency.get(current.node) || []) {
+          if (next === end) {
+            paths.push([...current.path, next])
+            if (paths.length >= maxPaths) break
+            continue
+          }
+          if (current.visited.has(next)) continue
+          const visited = new Set(current.visited)
+          visited.add(next)
+          stack.push({ node: next, path: [...current.path, next], visited })
+        }
+      }
+      if (!paths.length) return null
+      const nodes = new Set()
+      const pickedEdges = new Set()
+      for (const path of paths) {
+        for (const id of path) nodes.add(id)
+        for (let index = 0; index < path.length - 1; index++) {
+          const a = path[index], b = path[index + 1]
+          for (const edge of edges) {
+            if ((edge.from === a && edge.to === b) || (edge.from === b && edge.to === a)) pickedEdges.add(edge)
+          }
+        }
+      }
+      return { paths, nodes, edges: pickedEdges }
     }
 
     function GraphView({ project, onOpen }) {
       const [graph, setGraph] = useState(null)
       const [error, setError] = useState('')
-      const [zoom, setZoom] = useState(1)
+      const [search, setSearch] = useState('')
+      const [hiddenEntities, setHiddenEntities] = useState(() => new Set())
+      const [hiddenEdgeTypes, setHiddenEdgeTypes] = useState(() => new Set())
+      const [hideLow, setHideLow] = useState(true)
+      const [alwaysLabels, setAlwaysLabels] = useState(true)
+      const [depth, setDepth] = useState(2)
+      const [bfs, setBfs] = useState(null)
+      const [path, setPath] = useState({ start: null, end: null, result: null, status: '右键两个节点设置路径起点/终点' })
       const [selected, setSelected] = useState(null)
-      const [hovered, setHovered] = useState(null)
+      const [activePresets, setActivePresets] = useState(() => new Set())
+      const [zoom, setZoom] = useState(1)
+      const [pan, setPan] = useState({ x: 0, y: 0 })
+      const [edgeTip, setEdgeTip] = useState(null)
+      const svgRef = useRef(null)
+      const dragRef = useRef(null)
+      const movedRef = useRef(false)
+
       useEffect(() => {
         let alive = true
         setError('')
-        getJson(`/autosci/api/graph${projectQuery(project)}&limit=500`)
+        getJson(`/autosci/api/graph${projectQuery(project)}&limit=2000`)
           .then((data) => { if (alive) setGraph(data) })
           .catch((err) => { if (alive) { setGraph(null); setError(String(err.message || err)) } })
         return () => { alive = false }
       }, [project])
 
       const layout = useMemo(() => {
-        const nodes = (graph?.nodes || []).slice(0, 240)
-        const width = 900, height = 560
-        const anchors = {
-          papers: [width * 0.2, height * 0.38], concepts: [width * 0.5, height * 0.5],
-          ideas: [width * 0.8, height * 0.38], methods: [width * 0.3, height * 0.76],
-          experiments: [width * 0.68, height * 0.76], topics: [width * 0.5, height * 0.16],
-          Summary: [width * 0.86, height * 0.64], foundations: [width * 0.12, height * 0.64],
-        }
+        const nodes = (graph?.nodes || []).slice(0, 300)
+        const width = 1500, height = 950
         const positions = new Map()
         const degree = new Map()
-        for (const edge of graph?.edges || []) {
+        const edges = (graph?.edges || []).filter((edge) => nodes.some((node) => node.id === edge.from) && nodes.some((node) => node.id === edge.to))
+        for (const edge of edges) {
           degree.set(edge.from, (degree.get(edge.from) || 0) + 1)
           degree.set(edge.to, (degree.get(edge.to) || 0) + 1)
         }
+        const entities = {}
         nodes.forEach((node, index) => {
-          const [ax, ay] = anchors[node.kind] || [width / 2, height / 2]
-          const angle = index * 2.399963
-          const radius = 24 + (index % 5) * 16
-          positions.set(node.id, { x: ax + Math.cos(angle) * radius, y: ay + Math.sin(angle) * radius })
+          const angle = (index / Math.max(1, nodes.length)) * Math.PI * 2
+          const radius = 220 + Math.random() * 120
+          entities[node.id] = node.kind
+          positions.set(node.id, {
+            x: width / 2 + Math.cos(angle) * radius + (Math.random() - 0.5) * 90,
+            y: height / 2 + Math.sin(angle) * radius + (Math.random() - 0.5) * 90,
+            vx: 0, vy: 0, degree: 0,
+          })
         })
-        const edges = (graph?.edges || []).filter((edge) => positions.has(edge.from) && positions.has(edge.to))
-        for (let step = 0; step < 180; step++) {
-          const alpha = 1 - step / 180
-          nodes.forEach((a, i) => {
-            const pa = positions.get(a.id)
-            nodes.forEach((b, j) => {
-              if (i >= j) return
-              const pb = positions.get(b.id)
-              let dx = pa.x - pb.x, dy = pa.y - pb.y
-              let dist = Math.hypot(dx, dy)
-              if (dist < 0.5) { dx = (i - j) * 0.7 + 0.3; dy = (j - i) * 0.5 + 0.2; dist = 0.8 }
-              const push = Math.min(24, 2600 / (dist * dist)) * alpha
-              pa.x += (dx / dist) * push; pa.y += (dy / dist) * push
-              pb.x -= (dx / dist) * push; pb.y -= (dy / dist) * push
-            })
-            const [ax, ay] = anchors[a.kind] || [width / 2, height / 2]
-            pa.x += (ax - pa.x) * 0.012
-            pa.y += (ay - pa.y) * 0.012
-            pa.x = Math.max(40, Math.min(width - 120, pa.x))
-            pa.y = Math.max(30, Math.min(height - 24, pa.y))
-          })
-          edges.forEach((edge) => {
-            const pa = positions.get(edge.from), pb = positions.get(edge.to)
-            const dx = pb.x - pa.x, dy = pb.y - pa.y
-            const dist = Math.max(1, Math.hypot(dx, dy))
-            const pull = Math.min(6, (dist - 110) * 0.012) * alpha
-            pa.x += (dx / dist) * pull; pa.y += (dy / dist) * pull
-            pb.x -= (dx / dist) * pull; pb.y -= (dy / dist) * pull
-          })
+        const list = nodes.map((node) => ({ id: node.id, ...positions.get(node.id) }))
+        const byId = new Map(list.map((node) => [node.id, node]))
+        const links = edges.map((edge) => ({ source: byId.get(edge.from), target: byId.get(edge.to) })).filter((edge) => edge.source && edge.target)
+        for (const link of links) { link.source.degree++; link.target.degree++ }
+        const N = list.length
+        const densityScale = Math.min(2.2, 1 + Math.sqrt(Math.max(0, N - 20)) * 0.12)
+        const REPULSION = 16000 * densityScale
+        const LINK_STRENGTH = 0.003
+        const LINK_DISTANCE = 320 * densityScale
+        const GRAVITY = 0.010
+        const DAMPING = 0.85
+        const COLLISION_PAD = 28
+        const MAX_SPEED = 40
+        const ITERS = N > 160 ? 260 : 500
+        const radiusOf = (node) => Math.min(4 + Math.sqrt(node.degree) * 4, 20)
+        for (let iter = 0; iter < ITERS; iter++) {
+          for (let i = 0; i < N; i++) {
+            for (let j = i + 1; j < N; j++) {
+              const a = list[i], b = list[j]
+              let dx = b.x - a.x, dy = b.y - a.y
+              let d2 = dx * dx + dy * dy
+              if (d2 < 1) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = 1 }
+              const d = Math.sqrt(d2)
+              const force = REPULSION / d2
+              const fx = (dx / d) * force, fy = (dy / d) * force
+              a.vx -= fx; a.vy -= fy; b.vx += fx; b.vy += fy
+            }
+          }
+          for (const link of links) {
+            const dx = link.target.x - link.source.x
+            const dy = link.target.y - link.source.y
+            const distance = Math.sqrt(dx * dx + dy * dy) || 1
+            const force = (distance - LINK_DISTANCE) * LINK_STRENGTH
+            const fx = (dx / distance) * force, fy = (dy / distance) * force
+            link.source.vx += fx; link.source.vy += fy
+            link.target.vx -= fx; link.target.vy -= fy
+          }
+          for (const node of list) {
+            node.vx += (width / 2 - node.x) * GRAVITY
+            node.vy += (height / 2 - node.y) * GRAVITY
+          }
+          for (let i = 0; i < N; i++) {
+            for (let j = i + 1; j < N; j++) {
+              const a = list[i], b = list[j]
+              const minDistance = radiusOf(a) + radiusOf(b) + COLLISION_PAD
+              const dx = b.x - a.x, dy = b.y - a.y
+              const distance = Math.sqrt(dx * dx + dy * dy) || 1
+              if (distance < minDistance) {
+                const overlap = (minDistance - distance) / 2
+                const nx = dx / distance, ny = dy / distance
+                a.x -= nx * overlap; a.y -= ny * overlap
+                b.x += nx * overlap; b.y += ny * overlap
+              }
+            }
+          }
+          for (const node of list) {
+            node.vx *= DAMPING; node.vy *= DAMPING
+            const speed = Math.sqrt(node.vx * node.vx + node.vy * node.vy)
+            if (speed > MAX_SPEED) { node.vx = (node.vx / speed) * MAX_SPEED; node.vy = (node.vy / speed) * MAX_SPEED }
+            node.x += node.vx; node.y += node.vy
+          }
         }
-        return { nodes, edges, positions, width, height, degree }
+        const final = new Map(list.map((node) => [node.id, { x: node.x, y: node.y, radius: radiusOf(node) }]))
+        return { nodes, edges, positions: final, width, height, degree }
       }, [graph])
 
-      if (error) return h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 13 } }, error)
-      if (!graph) return h('div', { style: muted }, '加载图谱…')
-      if (!layout.nodes.length) return h('div', { style: muted }, '图谱为空；先入库论文并连概念。')
-      const kinds = [...new Set(layout.nodes.map((node) => node.kind))]
-      const selectedNode = selected ? layout.nodes.find((node) => node.id === selected) : null
-      const neighbors = new Set()
-      if (selected) {
-        for (const edge of layout.edges) {
-          if (edge.from === selected) neighbors.add(edge.to)
-          if (edge.to === selected) neighbors.add(edge.from)
-        }
+      const visibleNodes = useMemo(() => {
+        if (!layout) return []
+        return layout.nodes.filter((node) => !hiddenEntities.has(node.kind))
+      }, [layout, hiddenEntities])
+      const visibleNodeIds = useMemo(() => new Set(visibleNodes.map((node) => node.id)), [visibleNodes])
+      const visibleEdges = useMemo(() => {
+        if (!layout) return []
+        return layout.edges.filter((edge) => visibleNodeIds.has(edge.from) && visibleNodeIds.has(edge.to)
+          && !hiddenEdgeTypes.has(edge.type || 'ref')
+          && !(hideLow && String(edge.confidence || '').toLowerCase() === 'low'))
+      }, [layout, visibleNodeIds, hiddenEdgeTypes, hideLow])
+      const activeHighlight = path.result || bfs
+      const entityCounts = useMemo(() => {
+        const counts = {}
+        for (const node of layout?.nodes || []) counts[node.kind] = (counts[node.kind] || 0) + 1
+        return counts
+      }, [layout])
+      const edgeCounts = useMemo(() => {
+        const counts = {}
+        for (const edge of layout?.edges || []) counts[edge.type || 'ref'] = (counts[edge.type || 'ref'] || 0) + 1
+        return counts
+      }, [layout])
+      const leftoverEdgeTypes = useMemo(() => {
+        const listed = new Set(Object.values(EDGE_CATEGORY_GROUPS).flat())
+        return Object.keys(edgeCounts).filter((type) => !listed.has(type)).sort()
+      }, [edgeCounts])
+
+      const startBfs = (id) => {
+        setSelected(id)
+        setPath((value) => ({ ...value, result: null }))
+        setBfs(bfsSet(id, depth, visibleEdges))
       }
-      return h('div', { style: { ...surface, padding: 12 } },
-        h('div', { style: { display: 'flex', gap: 12, marginBottom: 8, fontSize: 12, alignItems: 'center', flexWrap: 'wrap' } },
-          h('span', { style: muted }, `节点 ${graph.totalNodes} · 边 ${graph.totalEdges}`),
-          h('button', { onClick: () => setZoom((value) => Math.min(2.2, value + 0.2)), style: buttonStyle }, '+'),
-          h('button', { onClick: () => setZoom((value) => Math.max(0.5, value - 0.2)), style: buttonStyle }, '−'),
-          h('button', { onClick: () => setZoom(1), style: buttonStyle }, '重置'),
-          h('span', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
-            kinds.map((kind) => h('span', { key: kind, style: { display: 'inline-flex', alignItems: 'center', gap: 4, ...muted } },
-              h('i', { style: { width: 8, height: 8, borderRadius: 99, background: KIND_COLORS[kind] || '#94a3b8', display: 'inline-block' } }), kind)))),
-        selectedNode ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', marginBottom: 8, borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', fontSize: 12, flexWrap: 'wrap' } },
-          h('strong', null, selectedNode.label || selectedNode.id),
-          h('span', { style: muted }, `${selectedNode.kind} · 度 ${layout.degree.get(selectedNode.id) || 0}`),
-          h('span', { style: { flex: 1 } }),
-          onOpen ? h('button', { onClick: () => onOpen(selectedNode.id), style: buttonStyle }, '在阅读器中打开') : null,
-          h('button', { onClick: () => setSelected(null), style: buttonStyle }, '取消选择')) : null,
-        h('div', { style: { ...muted, fontSize: 11, marginBottom: 6 } },
-          hovered ? `悬停：${layout.nodes.find((node) => node.id === hovered)?.label || hovered}` : '点击节点高亮邻居；双击节点在阅读器中打开。'),
-        h('svg', {
-          viewBox: `0 0 ${layout.width} ${layout.height}`,
-          style: { width: '100%', height: 560, display: 'block', cursor: 'default' },
-          onClick: () => setSelected(null),
-        },
-          h('defs', null,
-            Object.entries(EDGE_COLORS).map(([type, color]) => h('marker', {
-              key: type, id: `arrow-${type}`, viewBox: '0 0 10 10', refX: 9, refY: 5,
-              markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse',
-            }, h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: color })))),
-          h('g', { transform: `translate(${layout.width / 2 * (1 - zoom)} ${layout.height / 2 * (1 - zoom)}) scale(${zoom})` },
-            layout.edges.map((edge, index) => {
-              const a = layout.positions.get(edge.from), b = layout.positions.get(edge.to)
-              if (!a || !b) return null
-              const color = EDGE_COLORS[edge.type] || '#64748b'
-              const active = !selected || edge.from === selected || edge.to === selected
-              return h('line', { key: `e-${index}`, x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-                stroke: color, strokeWidth: active && selected ? 2.4 : 1.4, opacity: active ? 0.8 : 0.1,
-                strokeDasharray: edge.type === 'addresses_gap' ? '5 4' : undefined,
-                markerEnd: `url(#arrow-${edge.type})` })
-            }),
-            layout.nodes.map((node) => {
-              const p = layout.positions.get(node.id)
-              const isSelected = selected === node.id
-              const isNeighbor = neighbors.has(node.id)
-              const active = !selected || isSelected || isNeighbor
-              const radius = 6 + Math.min(8, (layout.degree.get(node.id) || 0) * 2) + (isSelected ? 3 : 0)
-              const label = String(node.label || node.id.split('/').slice(1).join('/'))
-              return h('g', {
-                key: node.id,
-                style: { cursor: 'pointer' },
-                onClick: (event) => { event.stopPropagation(); setSelected(node.id) },
-                onDoubleClick: (event) => { event.stopPropagation(); if (onOpen) onOpen(node.id) },
-                onMouseEnter: () => setHovered(node.id),
-                onMouseLeave: () => setHovered((value) => value === node.id ? null : value),
-              },
-                h('circle', { cx: p.x, cy: p.y, r: radius + (hovered === node.id ? 3 : 0),
-                  fill: KIND_COLORS[node.kind] || '#94a3b8', opacity: active ? 1 : 0.22,
-                  stroke: isSelected ? '#ffffff' : 'none', strokeWidth: 2 }),
-                h('text', { x: p.x + radius + 6, y: p.y + 4, fontSize: isSelected ? 12 : 11,
-                  fontWeight: isSelected ? 700 : 400, opacity: active ? 1 : 0.3,
-                  fill: isSelected ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-secondary)',
-                  style: { pointerEvents: 'none' } },
-                  label.length > 24 ? `${label.slice(0, 23)}…` : label),
-                h('title', null, `${node.kind}/${node.id.split('/').slice(1).join('/')}\n${node.label || ''}`))
-            }))))
+      const focusNode = (id) => {
+        const node = layout?.positions.get(id)
+        if (!node || !svgRef.current) return
+        const rect = svgRef.current.getBoundingClientRect()
+        const nextZoom = 2
+        setZoom(nextZoom)
+        setPan({ x: rect.width / 2 - node.x * nextZoom, y: rect.height / 2 - node.y * nextZoom })
+        startBfs(id)
+      }
+      const onNodeClick = (event, id) => {
+        event.stopPropagation()
+        if (movedRef.current) { movedRef.current = false; return }
+        startBfs(id)
+      }
+      const onNodeContext = (event, id) => {
+        event.preventDefault(); event.stopPropagation()
+        setBfs(null)
+        setPath((current) => {
+          if (!current.start || (current.start && current.end)) {
+            return { start: id, end: null, result: null, status: `起点：${shortRef(id)}。右键另一个节点设终点。` }
+          }
+          if (id === current.start) return current
+          const result = findPaths(current.start, id, visibleEdges)
+          return result
+            ? { start: current.start, end: id, result, status: `${result.paths.length} 条路径（≤4 跳）` }
+            : { start: current.start, end: id, result: null, status: '4 跳内没有路径' }
+        })
+      }
+      const resetView = () => { setZoom(1); setPan({ x: 0, y: 0 }) }
+      const fitView = () => {
+        if (!layout || !svgRef.current) return
+        const rect = svgRef.current.getBoundingClientRect()
+        const xs = visibleNodes.map((node) => layout.positions.get(node.id)?.x || 0)
+        const ys = visibleNodes.map((node) => layout.positions.get(node.id)?.y || 0)
+        const minX = Math.min(...xs) - 80, maxX = Math.max(...xs) + 80
+        const minY = Math.min(...ys) - 60, maxY = Math.max(...ys) + 60
+        const nextZoom = Math.max(0.25, Math.min(2, Math.min(rect.width / (maxX - minX || 1), rect.height / (maxY - minY || 1))))
+        setZoom(nextZoom)
+        setPan({ x: -minX * nextZoom + (rect.width - (maxX - minX) * nextZoom) / 2, y: -minY * nextZoom + (rect.height - (maxY - minY) * nextZoom) / 2 })
+      }
+      const onWheel = (event) => {
+        event.preventDefault()
+        if (!svgRef.current) return
+        const rect = svgRef.current.getBoundingClientRect()
+        const mx = event.clientX - rect.left, my = event.clientY - rect.top
+        const worldX = (mx - pan.x) / zoom, worldY = (my - pan.y) / zoom
+        const nextZoom = Math.max(0.15, Math.min(5, zoom * (event.deltaY < 0 ? 1.12 : 0.89)))
+        setZoom(nextZoom)
+        setPan({ x: mx - worldX * nextZoom, y: my - worldY * nextZoom })
+      }
+      const onBackgroundDown = (event) => {
+        if (event.button !== 0) return
+        dragRef.current = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y }
+        movedRef.current = false
+      }
+      const onBackgroundMove = (event) => {
+        if (!dragRef.current) return
+        const dx = event.clientX - dragRef.current.x
+        const dy = event.clientY - dragRef.current.y
+        if (Math.abs(dx) + Math.abs(dy) > 3) movedRef.current = true
+        setPan({ x: dragRef.current.panX + dx, y: dragRef.current.panY + dy })
+      }
+      const onBackgroundUp = () => { dragRef.current = null }
+      const toggleEntity = (kind) => setHiddenEntities((current) => {
+        const next = new Set(current)
+        if (next.has(kind)) next.delete(kind); else next.add(kind)
+        return next
+      })
+      const toggleEdgeType = (type) => setHiddenEdgeTypes((current) => {
+        const next = new Set(current)
+        if (next.has(type)) next.delete(type); else next.add(type)
+        return next
+      })
+      const toggleGroup = (group, checked) => {
+        const types = (EDGE_CATEGORY_GROUPS[group] || []).filter((type) => edgeCounts[type])
+        setHiddenEdgeTypes((current) => {
+          const next = new Set(current)
+          for (const type of types) { if (checked) next.delete(type); else next.add(type) }
+          return next
+        })
+      }
+      const applyPreset = (key) => {
+        if (key === 'All') {
+          setHiddenEdgeTypes(new Set())
+          setActivePresets(new Set())
+          return
+        }
+        const nextActive = new Set(activePresets)
+        if (nextActive.has(key)) nextActive.delete(key); else nextActive.add(key)
+        setActivePresets(nextActive)
+        if (!nextActive.size) { setHiddenEdgeTypes(new Set()); return }
+        const categories = new Set()
+        for (const preset of nextActive) for (const category of EDGE_PRESETS[preset] || []) categories.add(category)
+        const visibleTypes = new Set()
+        for (const category of categories) for (const type of EDGE_CATEGORY_GROUPS[category] || []) visibleTypes.add(type)
+        setHiddenEdgeTypes(new Set(Object.keys(edgeCounts).filter((type) => !visibleTypes.has(type))))
+      }
+      const clearBfs = () => { setBfs(null); setSelected(null) }
+      const clearPath = () => setPath({ start: null, end: null, result: null, status: '右键两个节点设置路径起点/终点' })
+      const searchResults = search.trim()
+        ? visibleNodes.filter((node) => `${node.label || ''} ${node.id}`.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 20)
+        : []
+
+      if (error) return h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 13, padding: 12 } }, error)
+      if (!graph) return h('div', { style: { ...muted, padding: 16 } }, '加载图谱…')
+      if (!layout.nodes.length) return h('div', { style: { ...muted, padding: 16 } }, '图谱为空；先入库论文并连概念。')
+      const selectedNode = selected ? layout.nodes.find((node) => node.id === selected) : null
+      const infoNeighbors = selectedNode ? [...neighborsOf(selectedNode.id, visibleEdges)] : []
+      const labelVisible = alwaysLabels || zoom >= 0.9
+      const isDimmed = (id) => activeHighlight && !activeHighlight.nodes.has(id)
+
+      return h('div', { style: { display: 'grid', gridTemplateColumns: '270px minmax(0, 1fr) 240px', gap: 10, minHeight: 0, height: '100%' } },
+        h('aside', { style: { ...surface, padding: 12, overflow: 'auto', fontSize: 12 } },
+          h('h3', { style: { margin: '0 0 8px', fontSize: 15 } }, 'Graph'),
+          h('input', { value: search, onChange: (event) => setSearch(event.target.value), placeholder: 'Search nodes…',
+            style: { width: '100%', boxSizing: 'border-box', padding: '5px 8px', borderRadius: 7, border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)', color: 'inherit', fontSize: 12 } }),
+          searchResults.length ? h('div', { style: { margin: '6px 0', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 7, overflow: 'hidden' } },
+            searchResults.map((node) => h('div', { key: node.id, onClick: () => { focusNode(node.id); setSearch('') },
+              style: { padding: '5px 8px', cursor: 'pointer', borderBottom: '1px solid var(--dsw-alias-border-l1)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } },
+              h('i', { style: { display: 'inline-block', width: 7, height: 7, borderRadius: 99, background: KIND_COLORS[node.kind] || '#999', marginRight: 6 } }), node.label || node.id))) : null,
+          h('h4', { style: sectionTitle }, 'Preset views'),
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4 } },
+            ['Citations', 'Methods', 'Ideas', 'People', 'Concepts', 'All'].map((key) => h('button', {
+              key, onClick: () => applyPreset(key), style: { ...buttonStyle, padding: '3px 7px', fontSize: 11,
+                background: activePresets.has(key) ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-bg-layer-1)',
+                color: activePresets.has(key) ? '#fff' : 'inherit' },
+            }, `${key === 'Citations' ? '📚 ' : key === 'Methods' ? '🔬 ' : key === 'Ideas' ? '💡 ' : key === 'People' ? '👥 ' : key === 'Concepts' ? '🎯 ' : '🌐 '}${key}`)),
+            h('button', { onClick: () => applyPreset('All'), style: { ...buttonStyle, padding: '3px 7px', fontSize: 11 } }, '↺ All on')),
+          h('h4', { style: sectionTitle }, 'Entity types'),
+          ENTITY_TYPES.filter((kind) => entityCounts[kind]).map((kind) => h('label', { key: kind, style: rowStyle },
+            h('input', { type: 'checkbox', checked: !hiddenEntities.has(kind), onChange: () => toggleEntity(kind) }),
+            h('i', { style: { display: 'inline-block', width: 8, height: 8, borderRadius: 99, background: KIND_COLORS[kind] || '#999' } }),
+            `${ENTITY_LABELS[kind]} (${entityCounts[kind]})`)),
+          h('h4', { style: sectionTitle }, 'Edge types'),
+          Object.entries(EDGE_CATEGORY_GROUPS).map(([group, types]) => {
+            const present = types.filter((type) => edgeCounts[type])
+            if (!present.length) return null
+            const allOn = present.every((type) => !hiddenEdgeTypes.has(type))
+            return h('details', { key: group, open: true, style: { margin: '4px 0' } },
+              h('summary', { style: { cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontWeight: 600 } },
+                h('input', { type: 'checkbox', checked: allOn, onChange: (event) => toggleGroup(group, event.target.checked), onClick: (event) => event.stopPropagation() }),
+                group, h('span', { style: { ...muted, fontWeight: 400 } }, ` (${present.reduce((sum, type) => sum + (edgeCounts[type] || 0), 0)})`)),
+              present.sort().map((type) => h('label', { key: type, style: { ...rowStyle, paddingLeft: 18 } },
+                h('input', { type: 'checkbox', checked: !hiddenEdgeTypes.has(type), onChange: () => toggleEdgeType(type) }),
+                h('i', { style: { display: 'inline-block', width: 8, height: 3, background: edgeColor(type), opacity: 0.9 } }),
+                h('span', { style: { fontSize: 11 } }, type, h('span', { style: muted }, ` · ${edgeCounts[type]}`)))))
+          }),
+          leftoverEdgeTypes.length ? h('details', { style: { margin: '4px 0' } },
+            h('summary', { style: { cursor: 'pointer', fontWeight: 600 } }, 'Other'),
+            leftoverEdgeTypes.map((type) => h('label', { key: type, style: { ...rowStyle, paddingLeft: 18 } },
+              h('input', { type: 'checkbox', checked: !hiddenEdgeTypes.has(type), onChange: () => toggleEdgeType(type) }),
+              h('span', { style: { fontSize: 11 } }, type, h('span', { style: muted }, ` · ${edgeCounts[type]}`))))) : null,
+          h('h4', { style: sectionTitle }, 'Display options'),
+          h('label', { style: rowStyle }, h('input', { type: 'checkbox', checked: hideLow, onChange: (event) => setHideLow(event.target.checked) }), 'Hide low-confidence edges'),
+          h('label', { style: rowStyle }, h('input', { type: 'checkbox', checked: alwaysLabels, onChange: (event) => setAlwaysLabels(event.target.checked) }), 'Always show labels'),
+          h('h4', { style: sectionTitle }, 'BFS depth'),
+          h('div', { style: { display: 'flex', gap: 6, alignItems: 'center' } },
+            h('input', { type: 'number', min: 1, max: 5, value: depth, onChange: (event) => setDepth(Math.max(1, Math.min(5, Number(event.target.value) || 2))),
+              style: { width: 54, padding: '3px 6px', borderRadius: 6, border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)', color: 'inherit' } }),
+            h('button', { onClick: () => selected && startBfs(selected), style: { ...buttonStyle, padding: '3px 7px', fontSize: 11 } }, '应用'),
+            h('button', { onClick: clearBfs, style: { ...buttonStyle, padding: '3px 7px', fontSize: 11 } }, 'Clear')),
+          h('h4', { style: sectionTitle }, 'Path query'),
+          h('div', { style: { ...muted, fontSize: 11, marginBottom: 4 } }, path.status),
+          h('button', { onClick: clearPath, style: { ...buttonStyle, padding: '3px 7px', fontSize: 11 } }, 'Reset path'),
+          h('p', { style: { ...muted, fontSize: 11, marginTop: 10 } }, `${layout.nodes.length} nodes · ${layout.edges.length} edges`),
+          h('p', { style: { ...muted, fontSize: 10.5, lineHeight: 1.5 } }, '左键：BFS 高亮邻居；右键：路径起点/终点；双击：在阅读器中打开；拖拽空白：平移；滚轮：缩放。')),
+        h('div', { style: { position: 'relative', ...surface, overflow: 'hidden', minHeight: 600 } },
+          h('div', { style: { position: 'absolute', top: 8, right: 8, zIndex: 2, display: 'flex', gap: 4 } },
+            h('button', { onClick: () => setZoom((value) => Math.min(5, value * 1.2)), style: { ...buttonStyle, padding: '2px 7px' } }, '+'),
+            h('button', { onClick: () => setZoom((value) => Math.max(0.15, value / 1.2)), style: { ...buttonStyle, padding: '2px 7px' } }, '−'),
+            h('button', { onClick: fitView, style: { ...buttonStyle, padding: '2px 7px' } }, 'Fit'),
+            h('button', { onClick: resetView, style: { ...buttonStyle, padding: '2px 7px' } }, '100%'),
+            h('button', { onClick: () => { clearBfs(); clearPath() }, style: { ...buttonStyle, padding: '2px 7px' } }, 'Clear')),
+          h('svg', {
+            ref: svgRef,
+            viewBox: `0 0 ${layout.width} ${layout.height}`,
+            preserveAspectRatio: 'xMidYMid meet',
+            style: { width: '100%', height: '100%', display: 'block', cursor: dragRef.current ? 'grabbing' : 'default' },
+            onWheel,
+            onMouseDown: onBackgroundDown,
+            onMouseMove: onBackgroundMove,
+            onMouseUp: onBackgroundUp,
+            onMouseLeave: onBackgroundUp,
+            onClick: () => { if (!movedRef.current) { setSelected(null); setBfs(null); setPath((value) => ({ ...value, result: null })) } },
+          },
+            h('defs', null,
+              Object.entries(EDGE_WORKFLOW_COLORS).map(([workflow, color]) => h('marker', {
+                key: workflow, id: `graph-arrow-${workflow}`, viewBox: '0 0 10 10', refX: 9, refY: 5,
+                markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse',
+              }, h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: color })))),
+            h('g', { transform: `translate(${pan.x} ${pan.y}) scale(${zoom})` },
+              visibleEdges.map((edge, index) => {
+                const a = layout.positions.get(edge.from), b = layout.positions.get(edge.to)
+                if (!a || !b) return null
+                const workflow = edgeWorkflow(edge.type)
+                const highlighted = activeHighlight?.edges.has(edge)
+                const dim = activeHighlight && !highlighted
+                return h('line', {
+                  key: `edge-${index}`, x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+                  stroke: edgeColor(edge.type), strokeWidth: highlighted ? 2.6 : (edge.confidence === 'high' ? 2 : edge.confidence === 'low' ? 0.8 : 1.3),
+                  opacity: dim ? 0.05 : highlighted ? 0.95 : 0.55,
+                  strokeDasharray: String(edge.type || '').startsWith('fm_') ? '5 4' : undefined,
+                  markerEnd: EDGE_SYMMETRIC.has(edge.type) ? undefined : `url(#graph-arrow-${workflow})`,
+                  style: { cursor: 'pointer' },
+                  onMouseMove: (event) => setEdgeTip({ x: event.clientX, y: event.clientY, edge }),
+                  onMouseLeave: () => setEdgeTip(null),
+                })
+              }),
+              visibleNodes.map((node) => {
+                const position = layout.positions.get(node.id)
+                if (!position) return null
+                const dim = isDimmed(node.id)
+                const highlighted = activeHighlight?.nodes.has(node.id)
+                const isSelected = selected === node.id
+                const radius = position.radius + (isSelected || highlighted ? 2 : 0)
+                const label = String(node.label || shortRef(node.id))
+                return h('g', {
+                  key: node.id,
+                  style: { cursor: 'pointer' },
+                  onClick: (event) => onNodeClick(event, node.id),
+                  onDoubleClick: (event) => { event.stopPropagation(); if (onOpen) onOpen(node.id) },
+                  onContextMenu: (event) => onNodeContext(event, node.id),
+                },
+                  h('circle', { cx: position.x, cy: position.y, r: radius,
+                    fill: KIND_COLORS[node.kind] || '#999', opacity: dim ? 0.12 : 1,
+                    stroke: isSelected ? '#e94560' : highlighted ? '#e94560' : 'rgba(127,127,127,.18)', strokeWidth: isSelected || highlighted ? 2.5 : 1 }),
+                  labelVisible && !dim ? h('text', {
+                    x: position.x, y: position.y + radius + 12, textAnchor: 'middle', fontSize: isSelected ? 12 : 10.5,
+                    fontWeight: isSelected ? 700 : 400, fill: 'var(--dsw-alias-label-primary)',
+                    style: { pointerEvents: 'none', paintOrder: 'stroke', stroke: 'var(--dsw-alias-bg-base)', strokeWidth: 3, strokeLinejoin: 'round' },
+                  }, label.length > 30 ? `${label.slice(0, 29)}…` : label) : null,
+                  h('title', null, `${node.kind}/${shortRef(node.id)}\n${label}`))
+              }))
+          ),
+          edgeTip ? h('div', { style: { position: 'fixed', left: edgeTip.x + 12, top: edgeTip.y + 12, zIndex: 50, maxWidth: 320,
+            padding: '8px 10px', borderRadius: 8, background: 'var(--dsw-alias-bg-overlay)', border: '1px solid var(--dsw-alias-border-l1)',
+            boxShadow: '0 8px 30px rgba(0,0,0,.25)', fontSize: 11, lineHeight: 1.5, pointerEvents: 'none' } },
+            h('strong', null, edgeTip.edge.type),
+            h('div', null, `${shortRef(edgeTip.edge.from)} → ${shortRef(edgeTip.edge.to)}`),
+            edgeTip.edge.source ? h('div', { style: muted }, `source: ${edgeTip.edge.source}`) : null,
+            edgeTip.edge.field ? h('div', { style: muted }, `field: ${edgeTip.edge.field}`) : null,
+            edgeTip.edge.confidence ? h('div', { style: muted }, `confidence: ${edgeTip.edge.confidence}`) : null,
+            edgeTip.edge.evidence ? h('div', { style: { marginTop: 4, ...muted } }, String(edgeTip.edge.evidence).slice(0, 220)) : null) : null),
+        h('aside', { style: { ...surface, padding: 12, overflow: 'auto', fontSize: 12 } },
+          selectedNode ? h('div', null,
+            h('h4', { style: { margin: '0 0 6px', fontSize: 14, wordBreak: 'break-word' } }, selectedNode.label || selectedNode.id),
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 5, ...muted, marginBottom: 8 } },
+              h('i', { style: { width: 8, height: 8, borderRadius: 99, background: KIND_COLORS[selectedNode.kind] || '#999' } }),
+              `${selectedNode.kind} / ${shortRef(selectedNode.id)}`),
+            h('div', { style: { ...muted, marginBottom: 8 } }, `度：${layout.degree.get(selectedNode.id) || 0}`),
+            h('button', { onClick: () => onOpen && onOpen(selectedNode.id), style: { ...buttonStyle, width: '100%', marginBottom: 10 } }, '在阅读器中打开 →'),
+            h('div', { style: { fontWeight: 600, marginBottom: 4 } }, `邻居 (${infoNeighbors.length})`),
+            infoNeighbors.slice(0, 60).map((id) => h('div', { key: id, onClick: () => focusNode(id), style: { padding: '3px 0', cursor: 'pointer', ...muted, fontSize: 11, wordBreak: 'break-all' } }, shortRef(id))))
+          : h('div', { style: muted }, '点击节点查看详情；右键两个节点计算路径；双击打开阅读器。')))
     }
 
     const CODE_EXT = new Set(['py', 'js', 'jsx', 'ts', 'tsx', 'c', 'h', 'cpp', 'hpp', 'java', 'go', 'rs', 'rb', 'php',
