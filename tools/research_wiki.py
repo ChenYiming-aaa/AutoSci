@@ -788,26 +788,31 @@ def dedup_citations(wiki_root: str) -> None:
 # Query pack generation
 # ---------------------------------------------------------------------------
 
-def _is_linked_worktree() -> bool:
+def _is_linked_worktree(wiki_root: str | None = None) -> bool:
     # Linked worktrees have distinct --git-dir and --git-common-dir; the primary
     # checkout has them equal. Used to block graph rebuilds from /init subagents:
     # their worktree rebuilds collide on merge with the orchestrator's final one.
+    # [dsh-core] run in the wiki's repository (not the engine cwd) and decode git
+    # output as UTF-8 so non-ASCII workspace paths work on Windows.
+    cwd = str(Path(wiki_root).resolve().parent) if wiki_root else None
     try:
         git_dir = subprocess.run(
             ["git", "rev-parse", "--git-dir"],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, check=True, cwd=cwd,
+            encoding="utf-8", errors="replace",
         ).stdout.strip()
         common_dir = subprocess.run(
             ["git", "rev-parse", "--git-common-dir"],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, check=True, cwd=cwd,
+            encoding="utf-8", errors="replace",
         ).stdout.strip()
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (subprocess.CalledProcessError, FileNotFoundError, TypeError):
         return False
     return Path(git_dir).resolve() != Path(common_dir).resolve()
 
 
-def _refuse_in_linked_worktree(cmd: str) -> None:
-    if _is_linked_worktree():
+def _refuse_in_linked_worktree(cmd: str, wiki_root: str | None = None) -> None:
+    if _is_linked_worktree(wiki_root):
         print(
             f"error: {cmd} is not permitted inside a linked git worktree.\n"
             "Graph rebuilds must run from the primary checkout; the /init "
@@ -820,7 +825,7 @@ def _refuse_in_linked_worktree(cmd: str) -> None:
 
 def rebuild_context_brief(wiki_root: str, max_chars: int = 8000) -> None:
     """Backward-compatible alias for ``compile_context --for general``."""
-    _refuse_in_linked_worktree("rebuild-context-brief")
+    _refuse_in_linked_worktree("rebuild-context-brief", wiki_root)
     compile_context(wiki_root, "general", max_chars)
 
 
@@ -836,7 +841,7 @@ def rebuild_open_questions(wiki_root: str) -> None:
       - topics/:   ## Open problems  (including its ### Known gaps and ### Methodological gaps subsections)
       - concepts/: ## Open problems
     """
-    _refuse_in_linked_worktree("rebuild-open-questions")
+    _refuse_in_linked_worktree("rebuild-open-questions", wiki_root)
     root = Path(wiki_root)
     gaps: list[str] = []
 
