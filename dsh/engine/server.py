@@ -106,6 +106,8 @@ class Rpc:
             return self.ws.dashboard()
         if method == "tags":
             return self.ws.tags()
+        if method == "maturity":
+            return self.ws.maturity()
         if method == "regenerate":
             return self.ws.regenerate(p.get("kind", ""))
         if method == "runTool":

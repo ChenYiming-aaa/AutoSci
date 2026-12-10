@@ -29,7 +29,9 @@ def project_root(path: Path | None = None) -> Path:
     if start.is_file():
         start = start.parent
     for candidate in (start, *start.parents):
-        if (candidate / "wiki").is_dir() and (candidate / "tools").is_dir():
+        if (candidate / "wiki").is_dir() and (
+            (candidate / "tools").is_dir() or os.environ.get("AUTOSCI_TOOLS_ROOT")
+        ):
             return candidate
     raise HieraError("cannot locate AutoSci project root (expected wiki/ and tools/)")
 

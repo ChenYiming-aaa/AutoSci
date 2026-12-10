@@ -403,8 +403,11 @@ class Workspace:
         else:
             raise EngineError("E_BAD_TOOL", "unsupported tool")
         try:
+            env = os.environ.copy()
+            if tool == "hiera":
+                env["AUTOSCI_TOOLS_ROOT"] = str(root)
             completed = subprocess.run(command, cwd=str(cwd), capture_output=True, text=True,
-                                       timeout=300, encoding="utf-8", errors="replace")
+                                       timeout=300, encoding="utf-8", errors="replace", env=env)
         except subprocess.TimeoutExpired as exc:
             raise EngineError("E_TOOL_TIMEOUT", f"{tool} timed out after 300s") from exc
         return {
@@ -435,6 +438,17 @@ class Workspace:
         except Exception as exc:
             raise EngineError("E_REGENERATE", f"{name} failed: {exc}") from exc
         return {"kind": kind, "ok": True, "stdout": output.getvalue()[-4000:]}
+
+    def maturity(self) -> dict:
+        counts = self.counts()
+        return {
+            "counts": counts,
+            "papers": counts.get("papers", 0),
+            "ideas": counts.get("ideas", 0),
+            "methods": counts.get("methods", 0),
+            "experiments": counts.get("experiments", 0),
+            "thresholds": {"papers_warm": 5, "papers_hot": 20, "ideas_warm": 5, "ideas_hot": 15},
+        }
 
     def tags(self) -> dict:
         counts: dict[str, int] = {}
