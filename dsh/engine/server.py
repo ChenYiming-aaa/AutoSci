@@ -88,6 +88,12 @@ class Rpc:
                                    body=p.get("body", ""), base=p.get("base", "main"))
         if method == "archive":
             return self.ws.archive(p.get("tag", ""), bundle=bool(p.get("bundle", True)))
+        if method == "discover":
+            return self.ws.discover(p.get("query") or p.get("topic") or "", int(p.get("limit", 10)))
+        if method == "ingest":
+            return self.ws.ingest(p.get("source", ""), title=p.get("title", ""),
+                                  tags=p.get("tags"), concepts=p.get("concepts"),
+                                  dry_run=bool(p.get("dryRun", False)))
         if method == "init":
             return self.ws.init(p.get("topic", ""))
         raise EngineError("E_UNKNOWN_METHOD", f"unknown method: {method}")

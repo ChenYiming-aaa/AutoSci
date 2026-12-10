@@ -12,6 +12,7 @@ from . import contract as C
 from .contract import EngineError
 from . import frontmatter as F
 from . import git_ops
+from . import ingest as I
 from .write import append_jsonl, atomic_write, read_jsonl, safe_child
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -470,4 +471,87 @@ class Workspace:
 
     def archive(self, tag: str, *, bundle: bool = True) -> dict:
         return git_ops.archive(self.project, tag, bundle)
+
+    # ---------------- ingest / discover ----------------
+
+    def discover(self, query: str, limit: int = 10) -> dict:
+        query = (query or "").strip()
+        if not query:
+            raise EngineError("E_BAD_QUERY", "query is required")
+        candidates = I.search_arxiv(query, limit)
+        return {"query": query, "candidates": candidates, "count": len(candidates)}
+
+    def ingest(self, source: str, *, title: str = "", tags: list[str] | None = None,
+               concepts: list[str] | None = None, dry_run: bool = False) -> dict:
+        source = (source or "").strip()
+        if not source:
+            raise EngineError("E_BAD_SOURCE", "source is required")
+        tags = list(tags or ["auto-ingest"])
+        fields: dict = {"tags": tags}
+        warnings: list[str] = []
+        identifier = I.arxiv_id(source)
+        if identifier:
+            meta = I.fetch_arxiv(identifier)
+            title = title or meta["title"]
+            summary = meta["summary"]
+            fields["arxiv"] = identifier
+            if summary:
+                fields["tldr"] = summary[:300]
+            body = (
+                f"## Abstract\n\n{summary}\n\n"
+                f"## Links\n\n- arXiv: <{meta['url']}>\n"
+                f"- Authors: {', '.join(meta['authors'])}\n"
+                f"- Published: {meta['published']}\n"
+            )
+            origin = f"arXiv:{identifier}"
+        else:
+            path = Path(source)
+            if not path.is_absolute():
+                path = (self.project / path).resolve()
+            title_from_source, text, source_type = I.read_source(path)
+            title = title or title_from_source
+            fields["source_type"] = source_type
+            text = I.clean_text(text)
+            body = (
+                f"## Extracted text\n\n{text}\n\n"
+                f"## Links\n\n- Source: `{path}`\n"
+            )
+            origin = str(path)
+        kind = "paper"
+        try:
+            paper = self.create("papers", title, fields=fields, body=body, dry_run=dry_run)
+        except EngineError as exc:
+            if exc.code != "E_EXISTS":
+                raise
+            slug = C.new_slug(title)
+            paper = {"created": False, "kind": "papers", "slug": slug, "existing": True}
+        created_concepts = []
+        if concepts:
+            for concept_title in concepts:
+                concept_title = str(concept_title).strip()
+                if not concept_title:
+                    continue
+                try:
+                    concept = self.create("concepts", concept_title,
+                                          fields={"tags": tags, "maturity": "active"},
+                                          body=f"## Definition\n\nIntroduced or used by {origin}.\n",
+                                          dry_run=dry_run)
+                    created_concepts.append(concept["slug"])
+                    concept_ref = f"concepts/{concept['slug']}"
+                except EngineError as exc:
+                    if exc.code != "E_EXISTS":
+                        warnings.append(f"concept {concept_title}: {exc.message}")
+                        continue
+                    concept_ref = f"concepts/{C.new_slug(concept_title)}"
+                if not dry_run:
+                    try:
+                        self.link(paper["slug"] if "/" in paper["slug"] else f"papers/{paper['slug']}",
+                                  concept_ref, "uses_concept",
+                                  evidence=f"Ingested from {origin}", confidence="medium")
+                    except EngineError as exc:
+                        warnings.append(f"link {concept_title}: {exc.message}")
+        if not dry_run:
+            self.log(f"ingest {paper.get('slug')} from {origin}", skill="autosci")
+        return {"paper": paper, "concepts": created_concepts, "warnings": warnings, "origin": origin}
+
 

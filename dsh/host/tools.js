@@ -296,6 +296,52 @@ export function registerTools(ctx, supervisor) {
   }
 
   tool(ctx, {
+    name: 'autosci_discover',
+    description: '在 arXiv 上按主题/关键词检索候选论文（只返回标题、摘要、链接，不写入 wiki）。',
+    deferLoading: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        query: { type: 'string', description: '检索主题或关键词。' },
+        limit: { type: 'integer', minimum: 1, maximum: 30 },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    output: gitOutput,
+    async execute(args, exec) {
+      return call(exec, args.project, 'discover', { query: args.query, limit: args.limit || 10 })
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_ingest',
+    description: '把一篇论文入库：支持本地 PDF/TeX/Markdown/TXT、arXiv ID 或 arXiv URL；创建论文页，可选创建概念页与 uses_concept 边。',
+    deferLoading: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        source: { type: 'string', description: '本地路径、arXiv ID（如 2401.12345）或 arXiv URL。' },
+        title: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } },
+        concepts: { type: 'array', items: { type: 'string' }, description: '可选的关联概念标题。' },
+        dryRun: { type: 'boolean' },
+      },
+      required: ['source'],
+      additionalProperties: false,
+    },
+    output: gitOutput,
+    async execute(args, exec) {
+      return call(exec, args.project, 'ingest', {
+        source: args.source, title: args.title || '', tags: args.tags,
+        concepts: args.concepts, dryRun: args.dryRun === true,
+      })
+    },
+  })
+
+  tool(ctx, {
     name: 'autosci_worktree',
     description: '管理并行科研任务的 Git worktree：create/list/enter/remove/restore/prune。create 默认进入新 worktree。',
     deferLoading: true,
