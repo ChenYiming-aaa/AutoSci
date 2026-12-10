@@ -13,6 +13,11 @@ window.__ModuleLoader__.load({
     }
     const muted = { color: 'var(--dsw-alias-label-secondary)' }
     const accent = { color: 'var(--dsw-alias-brand-primary)' }
+    const buttonStyle = {
+      padding: '6px 10px', borderRadius: 8, fontSize: 12, cursor: 'pointer',
+      border: '1px solid var(--dsw-alias-border-l1)', color: 'inherit',
+      background: 'var(--dsw-alias-bg-layer-1)',
+    }
 
     function getStoredProject() {
       try { return window.localStorage.getItem('autosci.project') || '' } catch { return '' }
@@ -39,9 +44,12 @@ window.__ModuleLoader__.load({
       static getDerivedStateFromError(error) { return { error } }
       render() {
         if (this.state.error) {
+          const detail = this.state.error?.stack || String(this.state.error)
           return h('div', { style: { padding: 12, ...surface } },
-            h('strong', null, 'AutoSci 视图加载失败'),
-            h('pre', { style: { whiteSpace: 'pre-wrap', fontSize: 12 } }, String(this.state.error)))
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+              h('strong', null, 'AutoSci 视图加载失败'),
+              h('button', { onClick: () => window.location.reload(), style: buttonStyle }, '重新加载')),
+            h('pre', { style: { whiteSpace: 'pre-wrap', fontSize: 11, maxHeight: 260, overflow: 'auto', ...muted } }, detail))
         }
         return this.props.children
       }
@@ -298,15 +306,10 @@ window.__ModuleLoader__.load({
           }, label))),
         error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 13 } }, error) : null,
         h('div', { style: { flex: 1, minHeight: 0, overflow: 'auto' } },
-          tab === 'overview' ? h(Overview, { state, log })
-            : tab === 'reader' ? h(Reader, { project })
-              : h(GraphView, { project })))
-    }
-
-    const buttonStyle = {
-      padding: '6px 10px', borderRadius: 8, fontSize: 12, cursor: 'pointer',
-      border: '1px solid var(--dsw-alias-border-l1)', color: 'inherit',
-      background: 'var(--dsw-alias-bg-layer-1)',
+          h(Boundary, null,
+            tab === 'overview' ? h(Overview, { state, log })
+              : tab === 'reader' ? h(Reader, { project })
+                : h(GraphView, { project }))))
     }
 
     function Settings() {
