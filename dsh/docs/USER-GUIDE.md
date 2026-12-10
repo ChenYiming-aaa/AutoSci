@@ -9,6 +9,14 @@
    - `plugin_manager install_bundle target=<AutoSci>/dsh`
 3. 新建会话，Agent 预设选「科研工作站」。
 4. 打开一个科研项目文件夹（本地目录或 Git 仓库）。
+
+### 项目管理（多个项目统筹）
+
+- 顶部「项目」下拉：直接切换已登记项目。
+- 路径输入框右侧「打开」：打开任意绝对路径；「加入项目」把它登记到项目清单。
+- 「项目管理」：查看所有项目的论文/概念/想法/方法/实验/边计数、Git 分支与脏状态；可切换、设为默认、移除。
+- 登记表保存在 `%USERPROFILE%\.dsh\autosci-projects.json`；默认项目取其中的 `default`。
+- 当前对话目录如果还没初始化，顶部会出现「初始化此目录」。
 5. 说：「建库，主题 X」。
 
 ## 2. 日常流程
@@ -48,7 +56,8 @@ autosci_archive { tag: "autosci/release-v0.1" }
 ## 3. 配置
 
 - `dsh/cordis.patch.yml` 的 `autosci-host` 行可加 `config`：
-  - `defaultProject`: 默认科研项目绝对路径
+  - `defaultProject`: 默认科研项目绝对路径（没有项目登记表时使用）
+- 项目登记表：`%USERPROFILE%\.dsh\autosci-projects.json`，面板顶部「项目管理」维护
   - `python`: 自定义解释器
   - `engineLog`: true 时把引擎 stderr 打到 Host 日志
 - 设置页「AutoSci」可保存浏览器侧的默认项目路径。
