@@ -9,7 +9,17 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]  # dsh/engine -> dsh -> repo
-for _p in (REPO_ROOT, REPO_ROOT / "tools"):
+CORE_ROOT = Path(__file__).resolve().parent / "core"
+if (REPO_ROOT / "tools").is_dir() and (REPO_ROOT / "runtime").is_dir():
+    BASE_ROOT = REPO_ROOT
+elif (CORE_ROOT / "tools").is_dir() and (CORE_ROOT / "runtime").is_dir():
+    BASE_ROOT = CORE_ROOT
+else:
+    raise RuntimeError(
+        "AutoSci core not found. Expected <repo>/tools + <repo>/runtime (linked) "
+        "or dsh/engine/core/tools + runtime (packed). Run dsh/scripts/pack.py."
+    )
+for _p in (BASE_ROOT, BASE_ROOT / "tools"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 

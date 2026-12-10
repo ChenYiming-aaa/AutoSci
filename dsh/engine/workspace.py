@@ -206,7 +206,7 @@ class Workspace:
 
     def _template(self, kind: str) -> str:
         name = C.kind_dir(kind)
-        path = C.REPO_ROOT / "runtime" / "templates" / f"{name}.md.tmpl"
+        path = C.BASE_ROOT / "runtime" / "templates" / f"{name}.md.tmpl"
         if path.exists():
             return path.read_text(encoding="utf-8").strip() + "\n"
         return "## Notes\n\n"
