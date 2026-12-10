@@ -191,6 +191,22 @@ export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    path: '/autosci/api/lint',
+    resource: async (request, peer) => {
+      if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
+      const url = new URL(request.url)
+      const project = url.searchParams.get('project') || config.defaultProject
+      if (!project) return json(400, { error: 'missing project query parameter' })
+      try {
+        return json(200, await supervisor.call(project, 'lint', { fix: false, dryRun: false }, { timeoutMs: 30000 }))
+      } catch (error) {
+        return json(500, { error: String(error?.message || error) })
+      }
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
     path: '/autosci/api/health',
     resource: async (request, peer) => {
       if (!authorized(request, peer)) return json(403, { error: 'forbidden' })

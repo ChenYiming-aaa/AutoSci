@@ -159,6 +159,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
       const [checkpoint, setCheckpoint] = useState(null)
+      const [lint, setLint] = useState(null)
       const [refresh, setRefresh] = useState(0)
       useEffect(() => {
         if (!project) return
@@ -167,6 +168,14 @@ window.__ModuleLoader__.load({
         getJson(`/autosci/api/dashboard?project=${encodeURIComponent(project)}`)
           .then((value) => { if (alive) setData(value) })
           .catch((err) => { if (alive) setError(String(err.message || err)) })
+        return () => { alive = false }
+      }, [project, refresh])
+      useEffect(() => {
+        if (!project) return
+        let alive = true
+        getJson(`/autosci/api/lint?project=${encodeURIComponent(project)}`)
+          .then((value) => { if (alive) setLint(value) })
+          .catch(() => { if (alive) setLint(null) })
         return () => { alive = false }
       }, [project, refresh])
       useEffect(() => {
@@ -224,6 +233,11 @@ window.__ModuleLoader__.load({
             : h('span', { style: muted }, '暂无实验')),
         h(DashboardCard, { title: '开放问题' },
           data.openQuestions ? h('div', { style: { maxHeight: 240, overflow: 'auto', fontSize: 12 } }, h(Markdown, { text: data.openQuestions })) : h('span', { style: muted }, '暂无 open_questions.md')),
+        h(DashboardCard, { title: `Lint · ${lint ? `${lint.counts?.error || 0} error / ${lint.counts?.warning || 0} warn / ${lint.counts?.info || 0} info` : '加载中'}`,
+          extra: h('button', { onClick: () => setRefresh((value) => value + 1), style: { ...buttonStyle, padding: '2px 7px' } }, '重新体检') },
+          lint?.issues?.length ? h('div', { style: { maxHeight: 220, overflow: 'auto', fontSize: 11 } },
+            lint.issues.slice(0, 12).map((issue, index) => h('div', { key: index, style: { padding: '3px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
+              `${issue.level} ${issue.category} · ${issue.file || ''} ${issue.message || ''}`))) : h('span', { style: muted }, '没有发现问题')),
         h(DashboardCard, { title: '最近日志' },
           log.length ? h('div', { style: { maxHeight: 240, overflow: 'auto', fontSize: 11 } }, log.slice().reverse().map((entry, index) => h('div', { key: index, style: { padding: '2px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)', ...muted } }, `[${entry.date}] ${entry.text}`))) : h('span', { style: muted }, '暂无日志')),
         h(DashboardCard, { title: '快捷动作（复制到对话）' },
