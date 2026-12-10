@@ -454,7 +454,7 @@ export function registerTools(ctx, supervisor) {
 
   tool(ctx, {
     name: 'autosci_merge',
-    description: '把若干 autosci/* 分支顺序合并进 base（默认 main），运行 dedup/rebuild/lint 后提交；冲突时返回清单并可用 abort 回滚。',
+    description: '把若干 autosci/* 分支顺序合并进 base（默认当前分支），运行 dedup/rebuild/lint 后提交；冲突时返回清单并可用 abort 回滚。',
     deferLoading: true,
     parameters: {
       type: 'object',
