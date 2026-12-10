@@ -970,6 +970,40 @@ window.__ModuleLoader__.load({
                 }))))))
     }
 
+    function WordHtmlPreview({ html }) {
+      const page = String(html || '').replace('</head>', `<style>html,body{background:#fff;color:#111827;}body{max-width:820px;margin:0 auto;padding:32px 48px;font-family:"Calibri","Microsoft YaHei",sans-serif;font-size:14px;line-height:1.7;}</style></head>`)
+      return h('div', { style: { padding: '4px 0 16px' } },
+        h('iframe', {
+          title: 'Word 文档预览', sandbox: '', srcDoc: page,
+          style: { width: '100%', height: '74vh', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 8, background: '#fff' },
+        }))
+    }
+
+    function SlidesPreview({ slides }) {
+      const list = Array.isArray(slides) ? slides : []
+      const [index, setIndex] = useState(0)
+      const current = list[Math.min(index, Math.max(0, list.length - 1))]
+      if (!current) return h('div', { style: { ...muted, padding: 16 } }, '空演示文稿')
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 } },
+          h('span', { style: { fontWeight: 600 } }, '幻灯片'),
+          h('span', { style: muted }, `${index + 1} / ${list.length}`),
+          h('span', { style: { flex: 1 } }),
+          h('button', { onClick: () => setIndex(Math.max(0, index - 1)), disabled: index === 0, style: buttonStyle }, '← 上一页'),
+          h('button', { onClick: () => setIndex(Math.min(list.length - 1, index + 1)), disabled: index >= list.length - 1, style: buttonStyle }, '下一页 →'),
+          h('button', { onClick: () => setIndex(0), style: buttonStyle }, '回到首页')),
+        h('div', { style: { background: '#0b1220', borderRadius: 10, padding: 14, display: 'flex', justifyContent: 'center', alignItems: 'center' } },
+          h('img', { src: current.image, alt: `slide ${index + 1}`, style: { maxWidth: '100%', maxHeight: '66vh', borderRadius: 4, boxShadow: '0 10px 30px rgba(0,0,0,.35)', background: '#fff' } })),
+        list.length > 1 ? h('div', { style: { display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 } },
+          list.map((slide, slideIndex) => h('button', {
+            key: slide.index, onClick: () => setIndex(slideIndex),
+            style: { padding: 2, borderRadius: 6, flex: '0 0 auto', cursor: 'pointer',
+              border: slideIndex === index ? '2px solid var(--dsw-alias-brand-primary)' : '1px solid var(--dsw-alias-border-l1)',
+              background: 'var(--dsw-alias-bg-layer-1)' },
+          }, h('img', { src: slide.image, alt: `thumb ${slide.index}`, style: { width: 118, height: 66, objectFit: 'contain', display: 'block', borderRadius: 3, background: '#fff' } })))) : null,
+        h('div', { style: { ...muted, fontSize: 11 } }, '由 PowerPoint 导出为逐页 PNG，原文件未修改。'))
+    }
+
     function FilesView({ project }) {
       const [dir, setDir] = useState('')
       const [entries, setEntries] = useState([])
@@ -1057,6 +1091,8 @@ window.__ModuleLoader__.load({
           h('iframe', { src: preview.url, title: selected.path, style: { width: '100%', height: '76vh', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 8, background: '#fff' } }),
           h('div', { style: { ...muted, fontSize: 12, marginTop: 6 } }, '若内嵌 PDF 被浏览器拦截，可点右上角「下载原文件」或在新窗口打开。'))
         if (preview.kind === 'html-raw') return h('iframe', { src: preview.url, title: selected.path, sandbox: '', style: { width: '100%', height: '76vh', border: 0, borderRadius: 8, background: '#fff' } })
+        if (preview.kind === 'word-html') return h(WordHtmlPreview, { html: preview.html })
+        if (preview.kind === 'slides') return h(SlidesPreview, { slides: preview.slides })
         if (preview.kind === 'sheet') return h(SpreadsheetPreview, { path: selected.path, sheets: preview.sheets })
         if (preview.kind === 'text') {
           if (ext === 'md' || ext === 'markdown') {

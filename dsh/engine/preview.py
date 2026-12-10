@@ -4,6 +4,7 @@ Kept outside workspace.py because it is presentation-only: no wiki mutation.
 """
 from __future__ import annotations
 
+import base64
 import csv
 import hashlib
 import html
@@ -11,6 +12,7 @@ import io
 import json
 import mimetypes
 import os
+import re
 import threading
 from pathlib import Path
 
@@ -259,6 +261,134 @@ def _ipynb(path: Path) -> str:
     return "".join(parts) or "<p class='muted'>empty notebook</p>"
 
 
+def _word_html(root: Path, path: Path) -> str | None:
+    """Word -> filtered HTML with local images inlined as data URLs."""
+    if os.name != "nt":
+        return None
+    try:
+        import pythoncom
+        import win32com.client
+    except ImportError:
+        return None
+    stat = path.stat()
+    key = hashlib.sha1(f"word|{path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}".encode()).hexdigest()[:20]
+    cache = root / ".autosci" / "preview" / f"word-{key}"
+    cache.mkdir(parents=True, exist_ok=True)
+    target = cache / "document.htm"
+    if not target.exists() or target.stat().st_size == 0:
+        with _OFFICE_LOCK:
+            if not target.exists() or target.stat().st_size == 0:
+                pythoncom.CoInitialize()
+                app = None
+                opened = None
+                try:
+                    app = win32com.client.DispatchEx("Word.Application")
+                    app.Visible = False
+                    app.DisplayAlerts = 0
+                    try:
+                        app.AutomationSecurity = 3
+                    except Exception:
+                        pass
+                    opened = app.Documents.Open(str(path), ReadOnly=True)
+                    opened.SaveAs2(str(target), FileFormat=10)  # wdFormatFilteredHTML
+                    opened.Close(False)
+                    opened = None
+                except Exception:
+                    return None
+                finally:
+                    try:
+                        if opened is not None:
+                            opened.Close(False)
+                    except Exception:
+                        pass
+                    try:
+                        if app is not None:
+                            app.Quit()
+                    except Exception:
+                        pass
+                    pythoncom.CoUninitialize()
+    try:
+        text = target.read_text(encoding="gb18030", errors="replace")
+    except Exception:
+        text = target.read_text(encoding="utf-8", errors="replace")
+    text = re.sub(r"charset=[^\"'>]+", "charset=utf-8", text, count=1, flags=re.I)
+    text = re.sub(r"<script[\s\S]*?</script>", "", text, flags=re.I)
+
+    def inline(match: re.Match) -> str:
+        src = match.group(1)
+        if src.startswith(("http:", "https:", "data:", "file:")):
+            return match.group(0)
+        candidate = (cache / src).resolve()
+        if cache.resolve() not in candidate.parents or not candidate.is_file():
+            return match.group(0)
+        mime = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+        data = base64.b64encode(candidate.read_bytes()).decode()
+        return f'src="data:{mime};base64,{data}"'
+
+    return re.sub(r'src="([^"]+)"', inline, text, flags=re.I)
+
+
+def _ppt_slides(root: Path, path: Path) -> dict | None:
+    """PowerPoint -> one PNG per slide, returned as data URLs."""
+    if os.name != "nt":
+        return None
+    try:
+        import pythoncom
+        import win32com.client
+    except ImportError:
+        return None
+    stat = path.stat()
+    key = hashlib.sha1(f"slides|{path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}".encode()).hexdigest()[:20]
+    cache = root / ".autosci" / "preview" / f"slides-{key}"
+    cache.mkdir(parents=True, exist_ok=True)
+    files = sorted(cache.glob("slide-*.png"), key=lambda item: int(re.search(r"slide-(\d+)", item.name).group(1)))
+    if not files:
+        with _OFFICE_LOCK:
+            files = sorted(cache.glob("slide-*.png"), key=lambda item: int(re.search(r"slide-(\d+)", item.name).group(1)))
+            if not files:
+                pythoncom.CoInitialize()
+                app = None
+                presentation = None
+                try:
+                    app = win32com.client.DispatchEx("PowerPoint.Application")
+                    try:
+                        app.AutomationSecurity = 3
+                    except Exception:
+                        pass
+                    try:
+                        presentation = app.Presentations.Open(str(path), ReadOnly=True, WithWindow=False)
+                    except Exception:
+                        presentation = app.Presentations.Open(str(path), ReadOnly=True)
+                    for index, slide in enumerate(presentation.Slides, 1):
+                        if index > 80:
+                            break
+                        slide.Export(str(cache / f"slide-{index}.png"), "PNG", 1280, 720)
+                    presentation.Close()
+                    presentation = None
+                except Exception:
+                    return None
+                finally:
+                    try:
+                        if presentation is not None:
+                            presentation.Close()
+                    except Exception:
+                        pass
+                    try:
+                        if app is not None:
+                            app.Quit()
+                    except Exception:
+                        pass
+                    pythoncom.CoUninitialize()
+                files = sorted(cache.glob("slide-*.png"), key=lambda item: int(re.search(r"slide-(\d+)", item.name).group(1)))
+    if not files:
+        return None
+    slides = []
+    for index, file in enumerate(files[:80], 1):
+        data = base64.b64encode(file.read_bytes()).decode()
+        slides.append({"index": index, "image": f"data:image/png;base64,{data}"})
+    return {"kind": "slides", "slides": slides, "count": len(slides)}
+
+
 def _office_pdf(root: Path, path: Path) -> str | None:
     """Render a Word/Excel/PowerPoint file to PDF with installed Microsoft Office.
 
@@ -356,16 +486,28 @@ def preview_file(root: Path, rel: str) -> dict:
         text = path.read_text(encoding="utf-8", errors="replace")
         return {"path": rel, "kind": "text", "text": text[:200000], "truncated": len(text) > 200000,
                 "language": suffix.lstrip(".")}
-    if suffix in OFFICE_EXT and suffix not in (".xlsx", ".xlsm"):
+    if suffix == ".docx":
+        word = _word_html(root, path)
+        if word:
+            return {"path": rel, "kind": "word-html", "html": word}
         rendered = _office_pdf(root, path)
         if rendered:
             return {"path": rel, "kind": "pdf", "mime": "application/pdf", "file": rendered, "converted": True}
-    if suffix == ".docx":
         return {"path": rel, "kind": "html", "html": _docx(path)}
+    if suffix == ".pptx":
+        slides = _ppt_slides(root, path)
+        if slides:
+            return {"path": rel, **slides}
+        rendered = _office_pdf(root, path)
+        if rendered:
+            return {"path": rel, "kind": "pdf", "mime": "application/pdf", "file": rendered, "converted": True}
+        return {"path": rel, "kind": "html", "html": _pptx(path)}
+    if suffix in (".doc", ".ppt", ".xls"):
+        rendered = _office_pdf(root, path)
+        if rendered:
+            return {"path": rel, "kind": "pdf", "mime": "application/pdf", "file": rendered, "converted": True}
     if suffix in (".xlsx", ".xlsm"):
         return {"path": rel, **_xlsx_sheets(path)}
-    if suffix == ".pptx":
-        return {"path": rel, "kind": "html", "html": _pptx(path)}
     if suffix == ".csv":
         return {"path": rel, **_csv_sheet(path)}
     if suffix == ".ipynb":
