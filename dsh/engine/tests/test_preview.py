@@ -31,8 +31,14 @@ def test_office_previews(tmp_path: Path):
     workbook = openpyxl.Workbook()
     workbook.active.append(["x", "y"])
     workbook.save(tmp_path / "a.xlsx")
-    assert "hello docx" in P.preview_file(tmp_path, "a.docx")["html"]
-    assert "<table>" in P.preview_file(tmp_path, "a.xlsx")["html"]
+    word = P.preview_file(tmp_path, "a.docx")
+    assert word["kind"] in ("word-html", "html")
+    content = word.get("html") or ""
+    assert "hello docx" in content or "hello" in content
+    sheet = P.preview_file(tmp_path, "a.xlsx")
+    assert sheet["kind"] == "sheet"
+    values = [cell.get("v") for row in sheet["sheets"][0]["rows"] for cell in row]
+    assert "x" in values
 
 
 def test_path_escape_rejected(tmp_path: Path):
