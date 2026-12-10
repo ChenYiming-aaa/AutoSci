@@ -767,7 +767,7 @@ window.__ModuleLoader__.load({
       'sql', 'css', 'scss', 'xml', 'json', 'jsonl', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'sh', 'ps1', 'bat', 'tex', 'bib', 'r', 'm', 'jl', 'lua', 'vue', 'svelte'])
     const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico'])
     const HTML_EXT = new Set(['html', 'htm'])
-    const OFFICE_EXT = new Set(['docx', 'xlsx', 'pptx', 'doc', 'xls', 'ppt'])
+    const OFFICE_EXT = new Set(['docx', 'pptx', 'doc', 'xls', 'ppt'])
     const CODE_KEYWORDS = new Set(('def class return if elif else for while in import from as with try except finally raise ' +
       'function const let var interface type export default async await new this typeof instanceof extends implements ' +
       'public private protected static void int float double char bool string struct enum namespace using template typename ' +
@@ -777,6 +777,17 @@ window.__ModuleLoader__.load({
     function extOf(name) {
       const index = String(name || '').lastIndexOf('.')
       return index < 0 ? '' : String(name).slice(index + 1).toLowerCase()
+    }
+
+    function columnName(index) {
+      let value = index + 1
+      let name = ''
+      while (value > 0) {
+        const remainder = (value - 1) % 26
+        name = String.fromCharCode(65 + remainder) + name
+        value = Math.floor((value - 1) / 26)
+      }
+      return name
     }
 
     function fileBadge(entry) {
@@ -859,6 +870,104 @@ window.__ModuleLoader__.load({
         h('span', { style: { fontSize: 10, padding: '2px 7px', borderRadius: 999, border: '1px solid var(--dsw-alias-border-l1)', ...muted } }, typeLabel(selected.path)),
         h('span', { style: { flex: 1 } }),
         h('a', { href: downloadUrl, target: '_blank', rel: 'noreferrer', style: { ...accent, fontSize: 12 } }, '下载原文件'))
+    }
+
+    function SpreadsheetPreview({ path, sheets }) {
+      const list = Array.isArray(sheets) ? sheets : []
+      const [active, setActive] = useState(0)
+      const [selected, setSelected] = useState({ r: 0, c: 0 })
+      const sheet = list[Math.min(active, Math.max(0, list.length - 1))]
+      const meta = useMemo(() => {
+        const merges = new Map()
+        const covered = new Set()
+        const widths = sheet?.widths || []
+        for (const range of sheet?.merges || []) {
+          const match = String(range).match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/)
+          if (!match) continue
+          const col = (letters) => letters.split('').reduce((sum, ch) => sum * 26 + (ch.charCodeAt(0) - 64), 0) - 1
+          const r1 = Number(match[2]) - 1, c1 = col(match[1])
+          const r2 = Number(match[4]) - 1, c2 = col(match[3])
+          merges.set(`${r1}:${c1}`, { rows: r2 - r1 + 1, cols: c2 - c1 + 1 })
+          for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (r !== r1 || c !== c1) covered.add(`${r}:${c}`)
+        }
+        return { merges, covered, widths }
+      }, [sheet])
+      const rows = sheet?.rows || []
+      const cols = Math.min(40, Math.max(1, ...rows.map((row) => row.length), sheet?.colsTotal || 1))
+      const cellAt = (r, c) => rows[r]?.[c] || { v: '' }
+      const selectedCell = cellAt(selected.r, selected.c)
+      const selectedValue = String(selectedCell.v ?? '')
+      const selectedRef = `${columnName(selected.c)}${selected.r + 1}`
+      const cellStyle = (cell) => {
+        const style = cell.s || {}
+        return {
+          background: style.bg || 'transparent',
+          color: style.color || 'inherit',
+          fontWeight: style.bold ? 700 : 400,
+          fontStyle: style.italic ? 'italic' : 'normal',
+          textAlign: style.align || 'left',
+          whiteSpace: style.wrap ? 'pre-wrap' : 'pre',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          padding: '2px 7px',
+          fontSize: 12,
+          lineHeight: '18px',
+        }
+      }
+      if (!sheet) return h('div', { style: { ...muted, padding: 16 } }, '空工作簿')
+      return h('div', { style: { display: 'flex', flexDirection: 'column', minHeight: 0 } },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '4px 2px 8px', flexWrap: 'wrap' } },
+          h('span', { style: { fontSize: 12, fontWeight: 600 } }, '表格预览'),
+          h('span', { style: { fontSize: 11, ...muted } }, `${sheet.rowsTotal || rows.length} 行 × ${sheet.colsTotal || cols} 列`),
+          sheet.truncated ? h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-state-warn-primary)' } }, '仅显示前 200 行 / 40 列') : null,
+          h('span', { style: { flex: 1 } }),
+          h('span', { style: { fontSize: 11, ...muted } }, '原文件未修改，预览为只读')),
+        list.length > 1 ? h('div', { style: { display: 'flex', gap: 4, overflowX: 'auto', paddingBottom: 6 } },
+          list.map((item, index) => h('button', {
+            key: item.name, onClick: () => { setActive(index); setSelected({ r: 0, c: 0 }) },
+            style: { ...buttonStyle, padding: '3px 10px', fontSize: 11, whiteSpace: 'nowrap',
+              background: index === active ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-bg-layer-1)',
+              color: index === active ? '#fff' : 'inherit' },
+          }, item.name))) : null,
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', marginBottom: 6,
+          border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 7, background: 'var(--dsw-alias-bg-layer-1)', fontSize: 12 } },
+          h('span', { style: { width: 42, textAlign: 'center', fontWeight: 600, ...muted } }, selectedRef),
+          h('span', { style: { width: 1, height: 16, background: 'var(--dsw-alias-border-l1)' } }),
+          h('span', { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, selectedValue || ' ')),
+        h('div', { style: { overflow: 'auto', maxHeight: '66vh', border: '1px solid #cbd5e1', borderRadius: 6, background: '#fff' } },
+          h('table', { style: { borderCollapse: 'collapse', tableLayout: 'fixed', fontSize: 12, color: '#111827', background: '#fff' } },
+            h('colgroup', null,
+              h('col', { style: { width: 46 } }),
+              Array.from({ length: cols }, (_, index) => h('col', { key: index, style: { width: meta.widths[index] || 120 } }))),
+            h('thead', null,
+              h('tr', null,
+                h('th', { style: { position: 'sticky', left: 0, top: 0, zIndex: 4, background: '#e2e8f0', border: '1px solid #cbd5e1', width: 46 } }, ''),
+                Array.from({ length: cols }, (_, c) => h('th', {
+                  key: c,
+                  style: { position: 'sticky', top: 0, zIndex: 3, background: '#e2e8f0', border: '1px solid #cbd5e1',
+                    fontWeight: 600, fontSize: 11, color: '#475569', padding: '3px 0', userSelect: 'none' },
+                }, columnName(c)))))),
+            h('tbody', null,
+              rows.map((row, r) => h('tr', { key: r },
+                h('th', { style: { position: 'sticky', left: 0, zIndex: 2, background: selected.r === r ? '#dbeafe' : '#f1f5f9',
+                  border: '1px solid #cbd5e1', fontWeight: 500, fontSize: 11, color: '#64748b', textAlign: 'center', width: 46, userSelect: 'none' } }, r + 1),
+                Array.from({ length: cols }, (_, c) => {
+                  const key = `${r}:${c}`
+                  if (meta.covered.has(key)) return null
+                  const merge = meta.merges.get(key)
+                  const cell = cellAt(r, c)
+                  const isSelected = selected.r === r && selected.c === c
+                  return h('td', {
+                    key: c,
+                    colSpan: merge?.cols || 1,
+                    rowSpan: merge?.rows || 1,
+                    title: String(cell.v ?? ''),
+                    onClick: () => setSelected({ r, c }),
+                    style: { ...cellStyle(cell), border: '1px solid #e5e7eb', cursor: 'cell',
+                      outline: isSelected ? '2px solid #2563eb' : 'none', outlineOffset: -2,
+                      background: isSelected ? '#eff6ff' : (cell.s?.bg || '#fff') },
+                  }, String(cell.v ?? ''))
+                }))))))
     }
 
     function FilesView({ project }) {
@@ -948,6 +1057,7 @@ window.__ModuleLoader__.load({
           h('iframe', { src: preview.url, title: selected.path, style: { width: '100%', height: '76vh', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 8, background: '#fff' } }),
           h('div', { style: { ...muted, fontSize: 12, marginTop: 6 } }, '若内嵌 PDF 被浏览器拦截，可点右上角「下载原文件」或在新窗口打开。'))
         if (preview.kind === 'html-raw') return h('iframe', { src: preview.url, title: selected.path, sandbox: '', style: { width: '100%', height: '76vh', border: 0, borderRadius: 8, background: '#fff' } })
+        if (preview.kind === 'sheet') return h(SpreadsheetPreview, { path: selected.path, sheets: preview.sheets })
         if (preview.kind === 'text') {
           if (ext === 'md' || ext === 'markdown') {
             return h('div', { style: { display: 'flex', justifyContent: 'center', padding: '8px 0 24px' } },

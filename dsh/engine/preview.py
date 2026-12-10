@@ -92,6 +92,122 @@ def _docx(path: Path) -> str:
     return "".join(parts) or "<p class='muted'>empty document</p>"
 
 
+def _color(value) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text.startswith("#"):
+        return text if len(text) in (4, 7) else None
+    if len(text) == 8:
+        text = text[2:]
+    return f"#{text}" if len(text) == 6 else None
+
+
+def _sheet_number(value, number_format: str) -> str:
+    if value is None:
+        return ""
+    try:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            fmt = (number_format or "").lower()
+            if "%" in fmt:
+                return f"{value * 100:.1f}%"
+            if "0.00" in fmt:
+                return f"{value:.2f}"
+            if "0.0" in fmt:
+                return f"{value:.1f}"
+            if float(value).is_integer():
+                return str(int(value))
+    except Exception:
+        pass
+    return str(value)
+
+
+def _xlsx_sheets(path: Path) -> dict:
+    import openpyxl
+    from openpyxl.utils import get_column_letter
+    workbook = openpyxl.load_workbook(str(path), data_only=True, read_only=False)
+    sheets = []
+    try:
+        for sheet in workbook.worksheets[:6]:
+            max_row = min(max(sheet.max_row or 1, 1), 201)
+            max_col = min(max(sheet.max_column or 1, 1), 40)
+            rows = []
+            for row in sheet.iter_rows(min_row=1, max_row=max_row, min_col=1, max_col=max_col):
+                cells = []
+                for cell in row:
+                    style = {}
+                    try:
+                        if cell.font and cell.font.bold:
+                            style["bold"] = True
+                        if cell.font and cell.font.italic:
+                            style["italic"] = True
+                        if cell.font and cell.font.color and cell.font.color.rgb:
+                            color = _color(cell.font.color.rgb)
+                            if color:
+                                style["color"] = color
+                        if cell.fill and cell.fill.fill_type and cell.fill.fgColor and cell.fill.fgColor.rgb:
+                            color = _color(cell.fill.fgColor.rgb)
+                            if color:
+                                style["bg"] = color
+                        if cell.alignment:
+                            if cell.alignment.horizontal:
+                                style["align"] = cell.alignment.horizontal
+                            if cell.alignment.wrap_text:
+                                style["wrap"] = True
+                    except Exception:
+                        pass
+                    value = _sheet_number(cell.value, cell.number_format)
+                    if style:
+                        cells.append({"v": value, "s": style})
+                    else:
+                        cells.append({"v": value})
+                rows.append(cells)
+            widths = []
+            for index in range(1, max_col + 1):
+                letter = get_column_letter(index)
+                width = sheet.column_dimensions[letter].width or 8.43
+                widths.append(max(56, min(380, int(width * 7.2))))
+            merges = [str(item) for item in sheet.merged_cells.ranges][:100]
+            sheets.append({
+                "name": sheet.title,
+                "widths": widths,
+                "rows": rows,
+                "merges": merges,
+                "truncated": (sheet.max_row or 0) > 200 or (sheet.max_column or 0) > 40,
+                "rowsTotal": sheet.max_row or 0,
+                "colsTotal": sheet.max_column or 0,
+            })
+    finally:
+        workbook.close()
+    return {"kind": "sheet", "source": "xlsx", "sheets": sheets}
+
+
+def _csv_sheet(path: Path) -> dict:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        dialect = csv.Sniffer().sniff(text[:4096])
+        reader = csv.reader(io.StringIO(text), dialect)
+    except Exception:
+        reader = csv.reader(io.StringIO(text))
+    rows = []
+    for index, row in enumerate(reader):
+        if index > 200:
+            break
+        cells = []
+        for value in row[:40]:
+            cells.append({"v": value, "s": {"bold": True}} if index == 0 else {"v": value})
+        rows.append(cells)
+    width = max((len(row) for row in rows), default=1)
+    widths = []
+    for index in range(max(1, min(width, 40))):
+        longest = max((len(str(row[index].get("v", ""))) for row in rows if index < len(row)), default=8)
+        widths.append(max(70, min(380, longest * 8 + 24)))
+    return {"kind": "sheet", "source": "csv", "sheets": [{
+        "name": path.stem, "widths": widths, "rows": rows, "merges": [],
+        "truncated": len(rows) > 200, "rowsTotal": len(rows), "colsTotal": width,
+    }]}
+
+
 def _xlsx(path: Path) -> str:
     import openpyxl
     workbook = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
@@ -240,18 +356,18 @@ def preview_file(root: Path, rel: str) -> dict:
         text = path.read_text(encoding="utf-8", errors="replace")
         return {"path": rel, "kind": "text", "text": text[:200000], "truncated": len(text) > 200000,
                 "language": suffix.lstrip(".")}
-    if suffix in OFFICE_EXT:
+    if suffix in OFFICE_EXT and suffix not in (".xlsx", ".xlsm"):
         rendered = _office_pdf(root, path)
         if rendered:
             return {"path": rel, "kind": "pdf", "mime": "application/pdf", "file": rendered, "converted": True}
     if suffix == ".docx":
         return {"path": rel, "kind": "html", "html": _docx(path)}
     if suffix in (".xlsx", ".xlsm"):
-        return {"path": rel, "kind": "html", "html": _xlsx(path)}
+        return {"path": rel, **_xlsx_sheets(path)}
     if suffix == ".pptx":
         return {"path": rel, "kind": "html", "html": _pptx(path)}
     if suffix == ".csv":
-        return {"path": rel, "kind": "html", "html": _csv(path)}
+        return {"path": rel, **_csv_sheet(path)}
     if suffix == ".ipynb":
         return {"path": rel, "kind": "html", "html": _ipynb(path)}
     return {"path": rel, "kind": "binary", "mime": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
