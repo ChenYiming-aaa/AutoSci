@@ -84,6 +84,19 @@ window.__ModuleLoader__.load({
       return requestJson(apiUrl(path))
     }
 
+    async function postJson(path, payload) {
+      const response = await fetch(apiUrl(path), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const text = await response.text()
+      let data = null
+      try { data = text ? JSON.parse(text) : null } catch { data = null }
+      if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`)
+      return data
+    }
+
     function projectQuery(project) {
       return project ? `?project=${encodeURIComponent(project)}` : ''
     }
@@ -180,8 +193,12 @@ window.__ModuleLoader__.load({
       }, [project, refresh])
       useEffect(() => {
         if (!project) return
-        const timer = setInterval(() => setRefresh((value) => value + 1), 6000)
-        return () => clearInterval(timer)
+        let source = null
+        try {
+          source = new EventSource(apiUrl('/autosci/api/events', { project }))
+          source.onmessage = () => setRefresh((value) => value + 1)
+        } catch { source = null }
+        return () => { try { source?.close() } catch {} }
       }, [project])
       const copy = async (text) => {
         try { await navigator.clipboard.writeText(text); setNotice('已复制到剪贴板，粘贴到对话里执行') } catch { setNotice('复制失败，请手动复制') }
@@ -238,6 +255,15 @@ window.__ModuleLoader__.load({
           lint?.issues?.length ? h('div', { style: { maxHeight: 220, overflow: 'auto', fontSize: 11 } },
             lint.issues.slice(0, 12).map((issue, index) => h('div', { key: index, style: { padding: '3px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
               `${issue.level} ${issue.category} · ${issue.file || ''} ${issue.message || ''}`))) : h('span', { style: muted }, '没有发现问题')),
+        h(DashboardCard, { title: '重建派生数据' },
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
+            [['index', '索引'], ['context-brief', '上下文简报'], ['open-questions', '开放问题']].map(([kind, label]) =>
+              h('button', { key: kind, onClick: async () => {
+                try { await postJson('/autosci/api/write', { project, op: 'regenerate', kind }); setNotice(`已重建 ${label}`); setRefresh((value) => value + 1) }
+                catch (err) { setError(String(err.message || err)) }
+                setTimeout(() => setNotice(''), 2000)
+              }, style: { ...buttonStyle, padding: '3px 9px', fontSize: 11 } }, label))),
+          h('div', { style: { ...muted, fontSize: 10.5, marginTop: 6 } }, '等价原版 /api/regenerate/{index,context-brief,open-questions}。')),
         h(DashboardCard, { title: '最近日志' },
           log.length ? h('div', { style: { maxHeight: 240, overflow: 'auto', fontSize: 11 } }, log.slice().reverse().map((entry, index) => h('div', { key: index, style: { padding: '2px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)', ...muted } }, `[${entry.date}] ${entry.text}`))) : h('span', { style: muted }, '暂无日志')),
         h(DashboardCard, { title: '快捷动作（复制到对话）' },
@@ -264,7 +290,7 @@ window.__ModuleLoader__.load({
           h('pre', { style: { maxHeight: 320, overflow: 'auto', fontSize: 11, whiteSpace: 'pre-wrap' } }, JSON.stringify(checkpoint.data, null, 2))) : null,
         h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 11, ...muted } },
           h('span', null, `项目：${project}`),
-          h('span', null, '· 每 6 秒自动刷新')))
+          h('span', null, '· SSE 实时刷新')))
 
     }
 
@@ -291,11 +317,107 @@ window.__ModuleLoader__.load({
               `[${entry.date}] ${entry.text}`))))
     }
 
+    function TagsView({ project, onOpen }) {
+      const [data, setData] = useState(null)
+      const [active, setActive] = useState('')
+      const [error, setError] = useState('')
+      useEffect(() => {
+        let alive = true
+        getJson(`/autosci/api/tags${projectQuery(project)}`)
+          .then((value) => { if (alive) setData(value) })
+          .catch((err) => { if (alive) setError(String(err.message || err)) })
+        return () => { alive = false }
+      }, [project])
+      if (error) return h('div', { style: { color: 'var(--dsw-alias-state-error-primary)' } }, error)
+      if (!data) return h('div', { style: { ...muted, padding: 16 } }, '加载标签…')
+      const tags = data.tags || []
+      const max = Math.max(1, ...tags.map((item) => item.count))
+      const entities = active ? (data.entities || []).filter((item) => (item.tags || []).includes(active)) : []
+      return h('div', { style: { display: 'grid', gap: 12 } },
+        h('div', { style: { ...surface, padding: 12 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', marginBottom: 8 } },
+            h('strong', null, `标签云 (${tags.length})`),
+            h('span', { style: { flex: 1 } }),
+            active ? h('button', { onClick: () => setActive(''), style: buttonStyle }, '清除筛选') : null),
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'baseline' } },
+            tags.map((item) => h('button', {
+              key: item.tag, onClick: () => setActive(item.tag),
+              style: { cursor: 'pointer', border: 'none', background: active === item.tag ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-bg-layer-2)',
+                color: active === item.tag ? '#fff' : 'inherit', borderRadius: 999,
+                padding: `${2 + Math.round((item.count / max) * 3)}px ${8 + Math.round((item.count / max) * 8)}px`,
+                fontSize: 11 + Math.round((item.count / max) * 3) },
+            }, `${item.tag} ${item.count}`)))),
+        active ? h('div', { style: { ...surface, padding: 12 } },
+          h('div', { style: { fontWeight: 600, marginBottom: 6 } }, `标签 #${active} · ${entities.length} 个实体`),
+          entities.length ? entities.map((item) => h('div', {
+            key: `${item.kind}/${item.slug}`, onClick: () => onOpen(`${item.kind}/${item.slug}`),
+            style: { padding: '5px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)', cursor: 'pointer', fontSize: 12 },
+          }, h('span', { style: { ...muted, fontSize: 10, marginRight: 6 } }, item.kind), item.title || item.slug))
+            : h('span', { style: muted }, '无')) : h('div', { style: { ...muted, fontSize: 12 } }, '点击任意标签筛选实体。'))
+    }
+
+    function WriteDialog({ project, mode, page, onClose, onDone }) {
+      const [text, setText] = useState(() => JSON.stringify(page.frontmatter || {}, null, 2))
+      const [type, setType] = useState('supports')
+      const [to, setTo] = useState('')
+      const [evidence, setEvidence] = useState('')
+      const [confidence, setConfidence] = useState('')
+      const [message, setMessage] = useState('')
+      const [transition, setTransition] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState('')
+      const submit = async () => {
+        setBusy(true); setError('')
+        try {
+          let payload
+          if (mode === 'update') {
+            let set = {}
+            try { set = JSON.parse(text) } catch { throw new Error('JSON 格式错误') }
+            payload = { project, op: 'update', ref: `${page.kind}/${page.slug}`, set, transition: transition || null }
+          } else if (mode === 'link') {
+            if (!to.trim()) throw new Error('填目标实体')
+            payload = { project, op: 'link', from: `${page.kind}/${page.slug}`, to: to.trim(), type: type.trim(), evidence: evidence.trim(), confidence: confidence || '' }
+          } else {
+            if (!message.trim()) throw new Error('填日志内容')
+            payload = { project, op: 'log', message: message.trim() }
+          }
+          await postJson('/autosci/api/write', payload)
+          onDone()
+        } catch (err) { setError(String(err.message || err)) } finally { setBusy(false) }
+      }
+      const title = mode === 'update' ? '编辑字段' : mode === 'link' ? '加一条边' : '记一条日志'
+      return h('div', { style: { position: 'fixed', inset: 0, zIndex: 200, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 } },
+        h('div', { style: { width: 'min(620px, 100%)', maxHeight: '85vh', overflow: 'auto', background: 'var(--dsw-alias-bg-overlay)', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 12, padding: 16 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', marginBottom: 10 } },
+            h('strong', null, `${title} · ${page.kind}/${page.slug}`),
+            h('span', { style: { flex: 1 } }),
+            h('button', { onClick: onClose, style: buttonStyle }, '关闭')),
+          mode === 'update' ? h('div', null,
+            h('div', { style: { ...muted, fontSize: 11, marginBottom: 4 } }, '编辑 frontmatter JSON（只写想改的字段；数组用 []）'),
+            h('textarea', { value: text, onChange: (event) => setText(event.target.value), spellCheck: false,
+              style: { width: '100%', height: 300, fontFamily: 'ui-monospace, monospace', fontSize: 12, boxSizing: 'border-box',
+                background: 'var(--dsw-alias-bg-layer-1)', color: 'inherit', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 8, padding: 8 } }),
+            h('div', { style: { marginTop: 8, fontSize: 12 } }, h('span', { style: muted }, '生命周期转移（可选）'),
+              h('input', { value: transition, onChange: (event) => setTransition(event.target.value), placeholder: '如 failed / validated', style: { marginLeft: 8, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)', color: 'inherit' } })))
+            : mode === 'link' ? h('div', { style: { display: 'grid', gap: 8, fontSize: 12 } },
+              h('label', null, 'edge type', h('input', { value: type, onChange: (event) => setType(event.target.value), style: { width: '100%', padding: '5px 8px', boxSizing: 'border-box' } })),
+              h('label', null, '目标实体（kind/slug 或 slug）', h('input', { value: to, onChange: (event) => setTo(event.target.value), placeholder: 'concepts/attention', style: { width: '100%', padding: '5px 8px', boxSizing: 'border-box' } })),
+              h('label', null, 'evidence', h('textarea', { value: evidence, onChange: (event) => setEvidence(event.target.value), style: { width: '100%', height: 70, boxSizing: 'border-box' } })),
+              h('label', null, 'confidence（high/medium/low，可选）', h('input', { value: confidence, onChange: (event) => setConfidence(event.target.value), style: { width: '100%', padding: '5px 8px', boxSizing: 'border-box' } })))
+              : h('textarea', { value: message, onChange: (event) => setMessage(event.target.value), placeholder: '日志内容…', style: { width: '100%', height: 100, boxSizing: 'border-box' } }),
+          error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12, marginTop: 8 } }, error) : null,
+          h('div', { style: { display: 'flex', gap: 8, marginTop: 12 } },
+            h('button', { onClick: submit, disabled: busy, style: buttonStyle }, busy ? '写入中…' : '写入'),
+            h('button', { onClick: onClose, style: buttonStyle }, '取消'))))
+    }
+
     function Reader({ project, focusRef }) {
       const [kind, setKind] = useState('papers')
       const [rows, setRows] = useState([])
       const [page, setPage] = useState(null)
       const [error, setError] = useState('')
+      const [reload, setReload] = useState(0)
+      const [writer, setWriter] = useState(null)
       const kinds = ['papers', 'concepts', 'ideas', 'methods', 'experiments']
       const loadRef = async (ref) => {
         try {
@@ -317,6 +439,9 @@ window.__ModuleLoader__.load({
         if (kinds.includes(focusKind)) setKind(focusKind)
         loadRef(focusRef)
       }, [focusRef, project])
+      useEffect(() => {
+        if (reload > 0 && page) loadRef(`${page.kind}/${page.slug}`)
+      }, [reload])
       const open = async (row) => {
         try {
           const data = await getJson(`/autosci/api/page${projectQuery(project)}&ref=${encodeURIComponent(`${row.kind}/${row.slug}`)}`)
@@ -345,7 +470,12 @@ window.__ModuleLoader__.load({
         h('div', { style: { ...surface, padding: 16, overflow: 'auto' } },
           page ? h('div', null,
             h('div', { style: { fontSize: 20, fontWeight: 700 } }, page.frontmatter?.title || page.frontmatter?.name || page.slug),
-            h('div', { style: { fontSize: 12, ...muted, marginBottom: 8 } }, `${page.kind}/${page.slug}`),
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, margin: '2px 0 8px' } },
+              h('span', { style: { fontSize: 12, ...muted } }, `${page.kind}/${page.slug}`),
+              h('span', { style: { flex: 1 } }),
+              h('button', { onClick: () => setWriter('update'), style: { ...buttonStyle, padding: '2px 8px', fontSize: 11 } }, '编辑字段'),
+              h('button', { onClick: () => setWriter('link'), style: { ...buttonStyle, padding: '2px 8px', fontSize: 11 } }, '加边'),
+              h('button', { onClick: () => setWriter('log'), style: { ...buttonStyle, padding: '2px 8px', fontSize: 11 } }, '记日志')),
             h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 } },
               Object.entries(page.frontmatter || {}).slice(0, 12).map(([key, value]) =>
                 (value === null || value === '' || (Array.isArray(value) && !value.length)) ? null :
@@ -359,7 +489,10 @@ window.__ModuleLoader__.load({
             page.backlinks?.length ? h('div', { style: { marginTop: 8, fontSize: 12 } },
               h('strong', null, '入边'), h('ul', null, page.backlinks.map((edge, index) =>
                 h('li', { key: index }, `${edge.from} --${edge.type}-->`)))) : null)
-          : h('div', { style: muted }, '从左侧选择一篇论文/概念/想法。')))
+          : h('div', { style: muted }, '从左侧选择一篇论文/概念/想法。')),
+        writer && page ? h(WriteDialog, { project, mode: writer, page,
+          onClose: () => setWriter(null),
+          onDone: () => { setWriter(null); setReload((value) => value + 1) } }) : null)
     }
 
     const KIND_COLORS = {
@@ -1328,7 +1461,7 @@ window.__ModuleLoader__.load({
           h('button', { onClick: save, style: buttonStyle }, '打开'),
           h('button', { onClick: () => setRefresh((n) => n + 1), style: buttonStyle }, '刷新')),
         h('div', { style: { display: 'flex', gap: 6 } },
-          [['overview', '概览'], ['reader', '阅读'], ['files', '文件'], ['graph', '图谱']].map(([item, label]) => h('button', {
+          [['overview', '概览'], ['reader', '阅读'], ['tags', '标签'], ['files', '文件'], ['graph', '图谱']].map(([item, label]) => h('button', {
             key: item, onClick: () => setTab(item),
             style: { ...buttonStyle, background: tab === item ? 'var(--dsw-alias-bg-layer-2)' : 'transparent' },
           }, label))),
@@ -1359,8 +1492,9 @@ window.__ModuleLoader__.load({
           h(Boundary, null,
             tab === 'overview' ? h(DashboardView, { project })
               : tab === 'reader' ? h(Reader, { project, focusRef })
-                : tab === 'files' ? h(FilesView, { project })
-                  : h(GraphView, { project, onOpen: (ref) => { setFocusRef(ref); setTab('reader') } }))))
+                : tab === 'tags' ? h(TagsView, { project, onOpen: (ref) => { setFocusRef(ref); setTab('reader') } })
+                  : tab === 'files' ? h(FilesView, { project })
+                    : h(GraphView, { project, onOpen: (ref) => { setFocusRef(ref); setTab('reader') } }))))
     }
 
     function Settings() {

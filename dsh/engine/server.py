@@ -104,6 +104,12 @@ class Rpc:
             return P.preview_file(self.ws.project, p.get("path", ""))
         if method == "dashboard":
             return self.ws.dashboard()
+        if method == "tags":
+            return self.ws.tags()
+        if method == "regenerate":
+            return self.ws.regenerate(p.get("kind", ""))
+        if method == "runTool":
+            return self.ws.run_tool(p.get("tool", ""), p.get("args") or [])
         if method == "searchAll":
             return self.ws.search_all(p.get("query", ""), int(p.get("limit", 80)))
         if method == "checkpoints":

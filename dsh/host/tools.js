@@ -529,4 +529,131 @@ export function registerTools(ctx, supervisor) {
       return call(exec, args.project, 'archive', { tag: args.tag, bundle: args.bundle !== false })
     },
   })
+
+  const runTool = async (exec, project, tool, args) =>
+    call(exec, project, 'runTool', { tool, args: Array.isArray(args) ? args.map(String) : [] })
+
+  tool(ctx, {
+    name: 'autosci_hiera',
+    description: '运行 Hiera 隔离候选搜索 sidecar：init/propose/admit/approve/preflight/run/tune/loop/status/recover/finalize。不改 wiki。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        action: { type: 'string', enum: ['init', 'propose', 'admit', 'approve', 'preflight', 'run', 'tune', 'loop', 'status', 'recover', 'finalize'] },
+        slug: { type: 'string', description: 'experiment slug' },
+        runId: { type: 'string' },
+        round: { type: 'number' },
+        limit: { type: 'number' },
+        candidate: { type: 'string' },
+        spec: { type: 'string' },
+        sourceDir: { type: 'string' },
+        depth: { type: 'string', enum: ['screen', 'deep'] },
+        attempt: { type: 'string' },
+        extra: { type: 'array', items: { type: 'string' }, description: '额外 CLI 参数' },
+      },
+      required: ['action', 'slug', 'runId'],
+      additionalProperties: false,
+    },
+    output: { schema: { type: 'object', additionalProperties: true }, render: (args, value) => jsonRender(value) },
+    async execute(args, exec) {
+      const argv = [args.action, args.slug, '--run-id', args.runId]
+      if (args.action === 'propose') {
+        if (args.round != null) argv.push('--round', String(args.round))
+        if (args.limit != null) argv.push('--limit', String(args.limit))
+      }
+      if (args.candidate) argv.push('--candidate', args.candidate)
+      if (args.spec) argv.push('--spec', args.spec)
+      if (args.sourceDir) argv.push('--source-dir', args.sourceDir)
+      if (args.depth) argv.push('--depth', args.depth)
+      if (args.attempt) argv.push('--attempt', args.attempt)
+      if (Array.isArray(args.extra)) argv.push(...args.extra)
+      return runTool(exec, args.project, 'hiera', argv)
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_remote',
+    description: '通过 tools/remote.py 管理远端实验：status/gpu-status/sync-code/setup-env/launch/check/tail-log/pull-results。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        action: { type: 'string', enum: ['status', 'gpu-status', 'sync-code', 'setup-env', 'launch', 'check', 'tail-log', 'pull-results'] },
+        args: { type: 'array', items: { type: 'string' }, description: '传给 remote.py 的额外参数' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: { schema: { type: 'object', additionalProperties: true }, render: (args, value) => jsonRender(value) },
+    async execute(args, exec) {
+      return runTool(exec, args.project, 'remote', [args.action, ...(args.args || [])])
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_reset',
+    description: '按范围重置科研工作区：wiki/raw/log/checkpoints/all。默认 dry-run；yes=true 才执行。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        scope: { type: 'string', description: 'wiki|raw|log|checkpoints|all，可逗号组合' },
+        dryRun: { type: 'boolean' },
+        yes: { type: 'boolean' },
+      },
+      required: ['scope'],
+      additionalProperties: false,
+    },
+    output: { schema: { type: 'object', additionalProperties: true }, render: (args, value) => jsonRender(value) },
+    async execute(args, exec) {
+      const argv = ['--scope', args.scope]
+      if (args.yes === true && args.dryRun !== true) argv.push('--yes')
+      else argv.push('--dry-run')
+      return runTool(exec, args.project, 'reset', argv)
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_fetch',
+    description: '多源抓取：s2 / deepxiv / wikipedia / arxiv / daily_arxiv / discover / backfill_citations。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        source: { type: 'string', enum: ['s2', 'deepxiv', 'wikipedia', 'arxiv', 'daily_arxiv', 'discover', 'backfill_citations'] },
+        args: { type: 'array', items: { type: 'string' }, description: '传给脚本的参数' },
+      },
+      required: ['source'],
+      additionalProperties: false,
+    },
+    output: { schema: { type: 'object', additionalProperties: true }, render: (args, value) => jsonRender(value) },
+    async execute(args, exec) {
+      const tool = args.source === 's2' ? 'fetch_s2'
+        : args.source === 'deepxiv' ? 'fetch_deepxiv'
+          : args.source === 'wikipedia' ? 'fetch_wikipedia'
+            : args.source === 'arxiv' ? 'fetch_arxiv'
+              : args.source
+      return runTool(exec, args.project, tool, args.args || [])
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_tool',
+    description: '运行上游 AutoSci 工具：poster / rasterize / send_email / wiki2dag / backfill_citations。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        tool: { type: 'string', enum: ['poster', 'rasterize', 'send_email', 'wiki2dag', 'backfill_citations'] },
+        args: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['tool'],
+      additionalProperties: false,
+    },
+    output: { schema: { type: 'object', additionalProperties: true }, render: (args, value) => jsonRender(value) },
+    async execute(args, exec) {
+      return runTool(exec, args.project, args.tool, args.args || [])
+    },
+  })
 }

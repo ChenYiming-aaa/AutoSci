@@ -367,6 +367,91 @@ class Workspace:
         sections = [line[3:].strip() for line in brief.splitlines() if line.startswith("## ")]
         return {"purpose": purpose, "brief": brief, "sections": sections, "truncated": len(brief) > max_chars}
 
+    def run_tool(self, tool: str, args: list[str] | None = None) -> dict:
+        import subprocess
+        import sys as _sys
+        allow = {
+            "hiera": ("-m", "tools.hiera.cli"),
+            "remote": ("tools/remote.py",),
+            "reset": ("tools/reset_wiki.py",),
+            "poster": ("tools/poster.py",),
+            "rasterize": ("tools/rasterize_latex.py",),
+            "send_email": ("tools/send_email.py",),
+            "wiki2dag": ("tools/wiki2dag.py",),
+            "fetch_s2": ("tools/fetch_s2.py",),
+            "fetch_deepxiv": ("tools/fetch_deepxiv.py",),
+            "fetch_wikipedia": ("tools/fetch_wikipedia.py",),
+            "fetch_arxiv": ("tools/fetch_arxiv.py",),
+            "daily_arxiv": ("tools/daily_arxiv.py",),
+            "discover": ("tools/discover.py",),
+            "backfill_citations": ("tools/backfill_citations.py",),
+        }
+        if tool not in allow:
+            raise EngineError("E_BAD_TOOL", f"tool not allowed: {tool}", {"valid": sorted(allow)})
+        root = Path(__file__).resolve().parents[2]
+        argv = [str(item) for item in (args or []) if isinstance(item, (str, int, float))]
+        if tool == "hiera":
+            command = [_sys.executable, *allow[tool], "--project", str(self.project), *argv]
+            cwd = root
+        elif tool in ("remote", "reset", "poster", "rasterize", "send_email", "wiki2dag",
+                      "fetch_s2", "fetch_deepxiv", "fetch_wikipedia", "fetch_arxiv", "daily_arxiv", "discover",
+                      "backfill_citations"):
+            command = [_sys.executable, str(root / allow[tool][0]), *argv]
+            cwd = self.project
+            if tool == "reset" and not any(str(a).startswith("--project-root") for a in argv):
+                command.extend(["--project-root", str(self.project)])
+        else:
+            raise EngineError("E_BAD_TOOL", "unsupported tool")
+        try:
+            completed = subprocess.run(command, cwd=str(cwd), capture_output=True, text=True,
+                                       timeout=300, encoding="utf-8", errors="replace")
+        except subprocess.TimeoutExpired as exc:
+            raise EngineError("E_TOOL_TIMEOUT", f"{tool} timed out after 300s") from exc
+        return {
+            "tool": tool,
+            "command": command,
+            "code": completed.returncode,
+            "ok": completed.returncode == 0,
+            "stdout": (completed.stdout or "")[-30000:],
+            "stderr": (completed.stderr or "")[-12000:],
+        }
+
+    def regenerate(self, kind: str) -> dict:
+        mapping = {
+            "index": "rebuild_index",
+            "context-brief": "rebuild_context_brief",
+            "open-questions": "rebuild_open_questions",
+        }
+        name = mapping.get(kind)
+        if not name:
+            raise EngineError("E_BAD_KIND", f"unknown regenerate kind: {kind}", {"valid": sorted(mapping)})
+        frame = getattr(C.rw, name, None)
+        if not frame:
+            raise EngineError("E_NO_ENGINE", f"missing research_wiki.{name}")
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                frame(str(self.wiki))
+        except Exception as exc:
+            raise EngineError("E_REGENERATE", f"{name} failed: {exc}") from exc
+        return {"kind": kind, "ok": True, "stdout": output.getvalue()[-4000:]}
+
+    def tags(self) -> dict:
+        counts: dict[str, int] = {}
+        entities = []
+        for kind in C.L.ENTITIES:
+            for path, fm, _ in self._pages(kind):
+                tags = [str(tag) for tag in (fm.get("tags") or []) if str(tag).strip()]
+                for tag in tags:
+                    counts[tag] = counts.get(tag, 0) + 1
+                if tags:
+                    entities.append({"kind": kind, "slug": path.stem,
+                                     "title": fm.get("title") or fm.get("name") or path.stem,
+                                     "tags": tags})
+        rows = [{"tag": tag, "count": count} for tag, count in counts.items()]
+        rows.sort(key=lambda item: (-item["count"], item["tag"].lower()))
+        return {"tags": rows, "entities": entities, "total": len(rows)}
+
     def dashboard(self) -> dict:
         counts = self.counts()
 

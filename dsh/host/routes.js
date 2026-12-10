@@ -207,6 +207,116 @@ export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    path: '/autosci/api/tags',
+    resource: async (request, peer) => {
+      if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
+      const url = new URL(request.url)
+      const project = url.searchParams.get('project') || config.defaultProject
+      if (!project) return json(400, { error: 'missing project query parameter' })
+      try {
+        return json(200, await supervisor.call(project, 'tags', {}, { timeoutMs: 15000 }))
+      } catch (error) {
+        return json(500, { error: String(error?.message || error) })
+      }
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/autosci/api/write',
+    handler: async (request, response) => {
+      const send = (status, payload) => {
+        response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*', 'cache-control': 'no-store' })
+        response.end(JSON.stringify(payload))
+      }
+      if (request.method !== 'POST') return send(405, { error: 'POST only' })
+      const url = new URL(request.url)
+      const tokenOk = clientToken && url.searchParams.get('token') === clientToken
+      const origin = request.headers.origin || ''
+      const originOk = origin === 'dsh-app://app' || origin === 'null' || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)
+      if (!tokenOk && !originOk) return send(403, { error: 'forbidden' })
+      let body
+      try {
+        const chunks = []
+        for await (const chunk of request) chunks.push(chunk)
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+      } catch (error) {
+        return send(400, { error: `invalid JSON: ${error.message}` })
+      }
+      const project = body.project || config.defaultProject
+      if (!project) return send(400, { error: 'missing project' })
+      try {
+        if (body.op === 'update') {
+          return send(200, await supervisor.call(project, 'update', {
+            ref: body.ref || '', set: body.set || null, append: body.append || null,
+            transition: body.transition || null, reason: body.reason || '', dryRun: false,
+          }))
+        }
+        if (body.op === 'link') {
+          return send(200, await supervisor.call(project, 'link', {
+            from: body.from || '', to: body.to || '', type: body.type || '',
+            evidence: body.evidence || '', confidence: body.confidence || '', dryRun: false,
+          }))
+        }
+        if (body.op === 'log') {
+          return send(200, await supervisor.call(project, 'log', { message: body.message || '', skill: 'autosci' }))
+        }
+        if (body.op === 'regenerate') {
+          return send(200, await supervisor.call(project, 'regenerate', { kind: body.kind || 'index' }, { timeoutMs: 60000 }))
+        }
+        return send(400, { error: 'op must be update | link | log | regenerate' })
+      } catch (error) {
+        return send(500, { error: String(error?.message || error), code: error?.code })
+      }
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/autosci/api/events',
+    handler: async (request, response) => {
+      const url = new URL(request.url)
+      const tokenOk = clientToken && url.searchParams.get('token') === clientToken
+      const origin = request.headers.origin || ''
+      const originOk = origin === 'dsh-app://app' || origin === 'null' || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)
+      if (!tokenOk && !originOk) {
+        response.writeHead(403, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ error: 'forbidden' }))
+        return
+      }
+      const project = url.searchParams.get('project') || config.defaultProject
+      if (!project) {
+        response.writeHead(400, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ error: 'missing project' }))
+        return
+      }
+      response.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-store',
+        connection: 'keep-alive',
+        'access-control-allow-origin': '*',
+      })
+      response.write('retry: 3000\n\n')
+      let last = ''
+      let closed = false
+      const timer = setInterval(async () => {
+        if (closed) return
+        try {
+          const revision = await supervisor.call(project, 'revision', {}, { timeoutMs: 5000 })
+          if (revision !== last) {
+            last = revision
+            response.write(`data: ${JSON.stringify({ revision })}\n\n`)
+          }
+        } catch {
+          // engine restarting; retry on next tick
+        }
+      }, 2500)
+      request.on('close', () => { closed = true; clearInterval(timer); try { response.end() } catch {} })
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
     path: '/autosci/api/health',
     resource: async (request, peer) => {
       if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
