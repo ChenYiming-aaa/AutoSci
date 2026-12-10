@@ -263,44 +263,41 @@ export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: '/autosci/api/events',
-    handler: async (request, response) => {
+    resource: async (request, peer) => {
+      if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
       const url = new URL(request.url)
-      const tokenOk = clientToken && url.searchParams.get('token') === clientToken
-      const origin = request.headers.origin || ''
-      const originOk = origin === 'dsh-app://app' || origin === 'null' || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)
-      if (!tokenOk && !originOk) {
-        response.writeHead(403, { 'content-type': 'application/json' })
-        response.end(JSON.stringify({ error: 'forbidden' }))
-        return
-      }
       const project = url.searchParams.get('project') || config.defaultProject
-      if (!project) {
-        response.writeHead(400, { 'content-type': 'application/json' })
-        response.end(JSON.stringify({ error: 'missing project' }))
-        return
-      }
-      response.writeHead(200, {
-        'content-type': 'text/event-stream; charset=utf-8',
-        'cache-control': 'no-cache, no-store',
-        connection: 'keep-alive',
-        'access-control-allow-origin': '*',
+      if (!project) return json(400, { error: 'missing project' })
+      const encoder = new TextEncoder()
+      let timer = null
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('retry: 3000\n\n'))
+          let last = ''
+          timer = setInterval(async () => {
+            try {
+              const revision = await supervisor.call(project, 'revision', {}, { timeoutMs: 5000 })
+              if (revision !== last) {
+                last = revision
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify({ revision })}\n\n`))
+              }
+            } catch {
+              // engine restarting; retry on next tick
+            }
+          }, 2500)
+        },
+        cancel() {
+          if (timer) clearInterval(timer)
+        },
       })
-      response.write('retry: 3000\n\n')
-      let last = ''
-      let closed = false
-      const timer = setInterval(async () => {
-        if (closed) return
-        try {
-          const revision = await supervisor.call(project, 'revision', {}, { timeoutMs: 5000 })
-          if (revision !== last) {
-            last = revision
-            response.write(`data: ${JSON.stringify({ revision })}\n\n`)
-          }
-        } catch {
-          // engine restarting; retry on next tick
-        }
-      }, 2500)
-      request.on('close', () => { closed = true; clearInterval(timer); try { response.end() } catch {} })
+      return new Response(stream, {
+        headers: {
+          'content-type': 'text/event-stream; charset=utf-8',
+          'cache-control': 'no-cache, no-store',
+          connection: 'keep-alive',
+          'access-control-allow-origin': '*',
+        },
+      })
     },
   }))
 
