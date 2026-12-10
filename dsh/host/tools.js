@@ -445,16 +445,25 @@ export function registerTools(ctx, supervisor) {
         pr: { type: 'boolean' },
         title: { type: 'string' },
         body: { type: 'string' },
-        base: { type: 'string' },
+        base: { type: 'string', description: 'PR base；省略时用仓库默认分支。' },
       },
       required: ['branch'],
       additionalProperties: false,
     },
     output: gitOutput,
     async execute(args, exec) {
+      let token = ''
+      const credentials = ctx.get('credentials')
+      if (credentials) {
+        try {
+          const resolved = await credentials.resolve('GITHUB_TOKEN')
+          token = resolved?.value || ''
+        } catch {}
+      }
       return call(exec, args.project, 'publish', {
         branch: args.branch, push: args.push !== false, pr: args.pr === true,
-        title: args.title || '', body: args.body || '', base: args.base || 'main',
+        title: args.title || '', body: args.body || '', base: args.base || '',
+        githubToken: token,
       })
     },
   })

@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from .contract import EngineError
@@ -195,19 +197,60 @@ def abort_merge(root: Path) -> dict:
     return {"aborted": True}
 
 
-def push(root: Path, branch: str, remote: str = "origin") -> dict:
+def push(root: Path, branch: str, remote: str = "origin", token: str = "") -> dict:
     ensure_repo(root)
     remotes = _run(root, "remote", check=False).stdout.split()
     if remote not in remotes:
         raise EngineError("E_NO_REMOTE", f"remote not found: {remote}")
-    result = _run(root, "push", "-u", remote, branch, check=False)
+    args = ["git", "-C", str(root)]
+    env = None
+    if token:
+        import base64
+        env = dict(__import__("os").environ)
+        env["GIT_TERMINAL_PROMPT"] = "0"
+        encoded = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        args += ["-c", "credential.helper=", "-c", f"http.extraHeader=AUTHORIZATION: basic {encoded}"]
+    result = subprocess.run(
+        [*args, "push", "-u", remote, branch],
+        capture_output=True, text=True, timeout=120,
+        encoding="utf-8", errors="replace", env=env,
+    )
     if result.returncode != 0:
         raise EngineError("E_PUSH", (result.stderr or result.stdout).strip(),
                           {"hint": "no force push is attempted; resolve divergence manually"})
     return {"pushed": True, "branch": branch, "remote": remote, "output": result.stdout.strip()}
 
 
-def create_pr(root: Path, branch: str, base: str, title: str, body: str) -> dict:
+def _github_repo(root: Path) -> tuple[str, str] | None:
+    url = _run(root, "remote", "get-url", "origin", check=False).stdout.strip()
+    match = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$", url)
+    if not match:
+        return None
+    return match.group(1), match.group(2)
+
+
+def create_pr(root: Path, branch: str, base: str, title: str, body: str, token: str = "") -> dict:
+    if token:
+        repo = _github_repo(root)
+        if repo is None:
+            raise EngineError("E_NO_GITHUB_REMOTE", "origin is not a GitHub repository")
+        owner, name = repo
+        payload = json.dumps({"title": title, "head": branch, "base": base, "body": body}).encode()
+        request = urllib.request.Request(
+            f"https://api.github.com/repos/{owner}/{name}/pulls",
+            data=payload, method="POST",
+            headers={"authorization": f"Bearer {token}", "accept": "application/vnd.github+json",
+                     "content-type": "application/json", "user-agent": "AutoSci-DSH/0.1"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                data = json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:500]
+            raise EngineError("E_PR", f"GitHub PR failed ({exc.code}): {detail}") from exc
+        except Exception as exc:  # noqa: BLE001
+            raise EngineError("E_PR", f"GitHub PR failed: {exc}") from exc
+        return {"created": True, "url": data.get("html_url"), "number": data.get("number")}
     try:
         result = subprocess.run(
             ["gh", "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body],
@@ -215,12 +258,12 @@ def create_pr(root: Path, branch: str, base: str, title: str, body: str) -> dict
             encoding="utf-8", errors="replace",
         )
     except FileNotFoundError:
-        raise EngineError("E_NO_GH", "gh CLI not installed; push succeeded, create the PR in the browser") from None
+        raise EngineError("E_NO_GH", "gh CLI not installed and no GITHUB_TOKEN is configured") from None
     except subprocess.TimeoutExpired:
         raise EngineError("E_GH_TIMEOUT", "gh pr create timed out")
     if result.returncode != 0:
         raise EngineError("E_PR", (result.stderr or result.stdout).strip(),
-                          {"hint": "run gh auth login first"})
+                          {"hint": "run gh auth login first, or configure GITHUB_TOKEN"})
     return {"created": True, "url": result.stdout.strip().splitlines()[-1]}
 
 

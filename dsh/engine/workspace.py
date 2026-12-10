@@ -460,13 +460,17 @@ class Workspace:
         return result
 
     def publish(self, branch: str, *, push: bool = True, pr: bool = False,
-                title: str = "", body: str = "", base: str = "main") -> dict:
+                title: str = "", body: str = "", base: str = "",
+                token: str = "") -> dict:
+        if not base:
+            base = git_ops.status(self.project).get("defaultBranch") or "main"
         result = {"pushed": False, "pr": None}
         if push:
-            result["push"] = git_ops.push(self.project, branch)
+            result["push"] = git_ops.push(self.project, branch, token=token)
             result["pushed"] = True
         if pr:
-            result["pr"] = git_ops.create_pr(self.project, branch, base, title or f"AutoSci: {branch}", body or "")
+            result["pr"] = git_ops.create_pr(self.project, branch, base,
+                                             title or f"AutoSci: {branch}", body or "", token=token)
         return result
 
     def archive(self, tag: str, *, bundle: bool = True) -> dict:

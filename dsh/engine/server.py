@@ -85,7 +85,8 @@ class Rpc:
         if method == "publish":
             return self.ws.publish(p.get("branch", ""), push=bool(p.get("push", True)),
                                    pr=bool(p.get("pr", False)), title=p.get("title", ""),
-                                   body=p.get("body", ""), base=p.get("base", "main"))
+                                   body=p.get("body", ""), base=p.get("base", ""),
+                                   token=p.get("githubToken", ""))
         if method == "archive":
             return self.ws.archive(p.get("tag", ""), bundle=bool(p.get("bundle", True)))
         if method == "discover":
