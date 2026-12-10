@@ -35,16 +35,58 @@ export function registerTools(ctx, supervisor) {
       render: (args, value) => jsonRender(value),
     },
     async execute(args, exec) {
-      const workspace = args.project ? await supervisor.workspaceFor(exec, args.project) : null
-      return {
+      const fs = await import('node:fs')
+      const { execFile } = await import('node:child_process')
+      const run = (command, argv, timeout = 8000) => new Promise((resolve) => {
+        try {
+          execFile(command, argv, { timeout, windowsHide: true }, (error, stdout, stderr) => {
+            resolve({ ok: !error, output: (stdout || '').trim(), error: error ? (stderr || error.message).trim() : '' })
+          })
+        } catch (error) {
+          resolve({ ok: false, output: '', error: error.message })
+        }
+      })
+
+      const result = {
         ok: true,
         pkgDir: supervisor.pkgDir,
         repoRoot: supervisor.repoRoot,
         python: supervisor.python,
-        pythonExists: supervisor.python ? (await import('node:fs')).existsSync(supervisor.python) : false,
-        workspace,
-        engine: 'spawned on first tool call',
+        pythonExists: supervisor.python ? fs.existsSync(supervisor.python) : false,
+        workspace: args.project || null,
       }
+      if (result.pythonExists) {
+        const deps = await run(supervisor.python, ['-c',
+          'import importlib.util,json; mods=["yaml","ruamel.yaml","pymupdf","requests","feedparser"]; print(json.dumps([m for m in mods if importlib.util.find_spec(m) is None]))'])
+        result.deps = { ok: deps.ok, missing: deps.ok ? JSON.parse(deps.output || '[]') : [], error: deps.error }
+      }
+      const git = await run('git', ['--version'])
+      result.git = { ok: git.ok, version: git.output, error: git.error }
+      const gh = await run('gh', ['auth', 'status'])
+      result.gh = { installed: gh.ok || /not logged/i.test(gh.error), authenticated: gh.ok, output: (gh.output || gh.error).slice(0, 400) }
+      const credentials = ctx.get('credentials')
+      if (credentials) {
+        try {
+          const info = await credentials.describe('GITHUB_TOKEN')
+          result.githubToken = { configured: info.configured, source: info.source }
+        } catch (error) {
+          result.githubToken = { configured: false, error: error.message }
+        }
+      }
+      if (args.project) {
+        try {
+          const workspace = await supervisor.workspaceFor(exec, args.project)
+          const health = await supervisor.call(workspace, 'health', {})
+          result.workspace = workspace
+          result.engine = { ok: true, health }
+        } catch (error) {
+          result.ok = false
+          result.engine = { ok: false, error: error.message }
+        }
+      } else {
+        result.engine = { ok: null, note: '传 project 可同时检查引擎' }
+      }
+      return result
     },
   })
 
