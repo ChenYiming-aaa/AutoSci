@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useEffect, useMemo, useState } = React
+    const { useEffect, useMemo, useRef, useState } = React
 
     const surface = {
       background: 'var(--dsw-alias-bg-base)',
@@ -168,12 +168,18 @@ window.__ModuleLoader__.load({
               `[${entry.date}] ${entry.text}`))))
     }
 
-    function Reader({ project }) {
+    function Reader({ project, focusRef }) {
       const [kind, setKind] = useState('papers')
       const [rows, setRows] = useState([])
       const [page, setPage] = useState(null)
       const [error, setError] = useState('')
       const kinds = ['papers', 'concepts', 'ideas', 'methods', 'experiments']
+      const loadRef = async (ref) => {
+        try {
+          const data = await getJson(`/autosci/api/page${projectQuery(project)}&ref=${encodeURIComponent(ref)}`)
+          setPage(data)
+        } catch (err) { setError(String(err.message || err)) }
+      }
       useEffect(() => {
         let alive = true
         setPage(null); setError('')
@@ -182,6 +188,12 @@ window.__ModuleLoader__.load({
           .catch((err) => { if (alive) { setRows([]); setError(String(err.message || err)) } })
         return () => { alive = false }
       }, [project, kind])
+      useEffect(() => {
+        if (!focusRef) return
+        const focusKind = String(focusRef).split('/')[0]
+        if (kinds.includes(focusKind)) setKind(focusKind)
+        loadRef(focusRef)
+      }, [focusRef, project])
       const open = async (row) => {
         try {
           const data = await getJson(`/autosci/api/page${projectQuery(project)}&ref=${encodeURIComponent(`${row.kind}/${row.slug}`)}`)
@@ -235,10 +247,12 @@ window.__ModuleLoader__.load({
       supports: '#34d399', contradicts: '#f87171', related_to: '#a78bfa',
     }
 
-    function GraphView({ project }) {
+    function GraphView({ project, onOpen }) {
       const [graph, setGraph] = useState(null)
       const [error, setError] = useState('')
       const [zoom, setZoom] = useState(1)
+      const [selected, setSelected] = useState(null)
+      const [hovered, setHovered] = useState(null)
       useEffect(() => {
         let alive = true
         setError('')
@@ -306,6 +320,14 @@ window.__ModuleLoader__.load({
       if (!graph) return h('div', { style: muted }, '加载图谱…')
       if (!layout.nodes.length) return h('div', { style: muted }, '图谱为空；先入库论文并连概念。')
       const kinds = [...new Set(layout.nodes.map((node) => node.kind))]
+      const selectedNode = selected ? layout.nodes.find((node) => node.id === selected) : null
+      const neighbors = new Set()
+      if (selected) {
+        for (const edge of layout.edges) {
+          if (edge.from === selected) neighbors.add(edge.to)
+          if (edge.to === selected) neighbors.add(edge.from)
+        }
+      }
       return h('div', { style: { ...surface, padding: 12 } },
         h('div', { style: { display: 'flex', gap: 12, marginBottom: 8, fontSize: 12, alignItems: 'center', flexWrap: 'wrap' } },
           h('span', { style: muted }, `节点 ${graph.totalNodes} · 边 ${graph.totalEdges}`),
@@ -315,7 +337,19 @@ window.__ModuleLoader__.load({
           h('span', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
             kinds.map((kind) => h('span', { key: kind, style: { display: 'inline-flex', alignItems: 'center', gap: 4, ...muted } },
               h('i', { style: { width: 8, height: 8, borderRadius: 99, background: KIND_COLORS[kind] || '#94a3b8', display: 'inline-block' } }), kind)))),
-        h('svg', { viewBox: `0 0 ${layout.width} ${layout.height}`, style: { width: '100%', height: 560, display: 'block' } },
+        selectedNode ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', marginBottom: 8, borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', fontSize: 12, flexWrap: 'wrap' } },
+          h('strong', null, selectedNode.label || selectedNode.id),
+          h('span', { style: muted }, `${selectedNode.kind} · 度 ${layout.degree.get(selectedNode.id) || 0}`),
+          h('span', { style: { flex: 1 } }),
+          onOpen ? h('button', { onClick: () => onOpen(selectedNode.id), style: buttonStyle }, '在阅读器中打开') : null,
+          h('button', { onClick: () => setSelected(null), style: buttonStyle }, '取消选择')) : null,
+        h('div', { style: { ...muted, fontSize: 11, marginBottom: 6 } },
+          hovered ? `悬停：${layout.nodes.find((node) => node.id === hovered)?.label || hovered}` : '点击节点高亮邻居；双击节点在阅读器中打开。'),
+        h('svg', {
+          viewBox: `0 0 ${layout.width} ${layout.height}`,
+          style: { width: '100%', height: 560, display: 'block', cursor: 'default' },
+          onClick: () => setSelected(null),
+        },
           h('defs', null,
             Object.entries(EDGE_COLORS).map(([type, color]) => h('marker', {
               key: type, id: `arrow-${type}`, viewBox: '0 0 10 10', refX: 9, refY: 5,
@@ -326,25 +360,135 @@ window.__ModuleLoader__.load({
               const a = layout.positions.get(edge.from), b = layout.positions.get(edge.to)
               if (!a || !b) return null
               const color = EDGE_COLORS[edge.type] || '#64748b'
+              const active = !selected || edge.from === selected || edge.to === selected
               return h('line', { key: `e-${index}`, x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-                stroke: color, strokeWidth: 1.4, opacity: 0.65,
+                stroke: color, strokeWidth: active && selected ? 2.4 : 1.4, opacity: active ? 0.8 : 0.1,
                 strokeDasharray: edge.type === 'addresses_gap' ? '5 4' : undefined,
                 markerEnd: `url(#arrow-${edge.type})` })
             }),
             layout.nodes.map((node) => {
               const p = layout.positions.get(node.id)
-              const radius = 6 + Math.min(8, (layout.degree.get(node.id) || 0) * 2)
+              const isSelected = selected === node.id
+              const isNeighbor = neighbors.has(node.id)
+              const active = !selected || isSelected || isNeighbor
+              const radius = 6 + Math.min(8, (layout.degree.get(node.id) || 0) * 2) + (isSelected ? 3 : 0)
               const label = String(node.label || node.id.split('/').slice(1).join('/'))
-              return h('g', { key: node.id },
-                h('circle', { cx: p.x, cy: p.y, r: radius, fill: KIND_COLORS[node.kind] || '#94a3b8', opacity: 0.95 }),
-                h('text', { x: p.x + radius + 5, y: p.y + 4, fontSize: 11,
-                  fill: 'var(--dsw-alias-label-secondary)', style: { pointerEvents: 'none' } },
+              return h('g', {
+                key: node.id,
+                style: { cursor: 'pointer' },
+                onClick: (event) => { event.stopPropagation(); setSelected(node.id) },
+                onDoubleClick: (event) => { event.stopPropagation(); if (onOpen) onOpen(node.id) },
+                onMouseEnter: () => setHovered(node.id),
+                onMouseLeave: () => setHovered((value) => value === node.id ? null : value),
+              },
+                h('circle', { cx: p.x, cy: p.y, r: radius + (hovered === node.id ? 3 : 0),
+                  fill: KIND_COLORS[node.kind] || '#94a3b8', opacity: active ? 1 : 0.22,
+                  stroke: isSelected ? '#ffffff' : 'none', strokeWidth: 2 }),
+                h('text', { x: p.x + radius + 6, y: p.y + 4, fontSize: isSelected ? 12 : 11,
+                  fontWeight: isSelected ? 700 : 400, opacity: active ? 1 : 0.3,
+                  fill: isSelected ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-secondary)',
+                  style: { pointerEvents: 'none' } },
                   label.length > 24 ? `${label.slice(0, 23)}…` : label),
                 h('title', null, `${node.kind}/${node.id.split('/').slice(1).join('/')}\n${node.label || ''}`))
             }))))
     }
 
-    const RAW_PREVIEW = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'pdf', 'html', 'htm'])
+    const CODE_EXT = new Set(['py', 'js', 'jsx', 'ts', 'tsx', 'c', 'h', 'cpp', 'hpp', 'java', 'go', 'rs', 'rb', 'php',
+      'sql', 'css', 'scss', 'xml', 'json', 'jsonl', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'sh', 'ps1', 'bat', 'tex', 'bib', 'r', 'm', 'jl', 'lua', 'vue', 'svelte'])
+    const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico'])
+    const HTML_EXT = new Set(['html', 'htm'])
+    const CODE_KEYWORDS = new Set(('def class return if elif else for while in import from as with try except finally raise ' +
+      'function const let var interface type export default async await new this typeof instanceof extends implements ' +
+      'public private protected static void int float double char bool string struct enum namespace using template typename ' +
+      'include ifdef ifndef endif define import package func go defer chan select case switch break continue map range ' +
+      'fn mut impl trait pub use mod match loop where self super true false null nil None True False').split(/\s+/))
+
+    function extOf(name) {
+      const index = String(name || '').lastIndexOf('.')
+      return index < 0 ? '' : String(name).slice(index + 1).toLowerCase()
+    }
+
+    function fileBadge(entry) {
+      if (entry.kind === 'dir') return '📁'
+      const ext = extOf(entry.name)
+      if (IMAGE_EXT.has(ext)) return '🖼'
+      if (ext === 'pdf') return 'PDF'
+      if (ext === 'docx' || ext === 'doc') return 'W'
+      if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') return 'X'
+      if (ext === 'pptx' || ext === 'ppt') return 'P'
+      if (ext === 'md' || ext === 'markdown') return '#'
+      if (CODE_EXT.has(ext)) return '{}'
+      return '📄'
+    }
+
+    function typeLabel(path) {
+      const ext = extOf(path)
+      return ext ? ext.toUpperCase() : 'FILE'
+    }
+
+    function highlightLine(line) {
+      const out = []
+      const pattern = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g
+      let last = 0
+      let match
+      while ((match = pattern.exec(line))) {
+        if (match.index > last) out.push(line.slice(last, match.index))
+        const token = match[0]
+        let color = null
+        if (token.startsWith('//') || token.startsWith('#')) color = '#6b7d95'
+        else if (token.startsWith('/*')) color = '#6b7d95'
+        else if (/^["'`]/.test(token)) color = '#a5d6ff'
+        else if (/^\d/.test(token)) color = '#fbbf24'
+        else if (CODE_KEYWORDS.has(token)) color = '#c084fc'
+        out.push(color ? h('span', { key: match.index, style: { color } }, token) : token)
+        last = match.index + token.length
+      }
+      if (last < line.length) out.push(line.slice(last))
+      return out
+    }
+
+    function CodePreview({ path, text }) {
+      const [copied, setCopied] = useState(false)
+      const [wrap, setWrap] = useState(false)
+      const lines = String(text || '').split(/\r?\n/)
+      const copy = async () => {
+        try { await navigator.clipboard.writeText(text || ''); setCopied(true); setTimeout(() => setCopied(false), 1200) } catch {}
+      }
+      return h('div', { style: { display: 'flex', flexDirection: 'column', minHeight: 0 } },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderBottom: '1px solid var(--dsw-alias-border-l1)' } },
+          h('code', { style: { fontSize: 11, ...muted } }, typeLabel(path)),
+          h('span', { style: { flex: 1, fontSize: 12, ...muted } }, `${lines.length} 行`),
+          h('button', { onClick: () => setWrap((value) => !value), style: { ...buttonStyle, padding: '3px 8px' } }, wrap ? '不换行' : '自动换行'),
+          h('button', { onClick: copy, style: { ...buttonStyle, padding: '3px 8px' } }, copied ? '已复制' : '复制')),
+        h('div', { style: { overflow: 'auto', maxHeight: '72vh', background: '#0b1220', borderBottomLeftRadius: 8, borderBottomRightRadius: 8 } },
+          h('div', { style: { display: 'table', minWidth: '100%', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace', fontSize: 12.5, lineHeight: 1.7 } },
+            lines.map((line, index) => h('div', { key: index, style: { display: 'table-row' } },
+              h('span', { style: { display: 'table-cell', width: 48, textAlign: 'right', padding: '0 10px 0 12px', color: '#475569', userSelect: 'none', borderRight: '1px solid #1e293b' } }, index + 1),
+              h('span', { style: { display: 'table-cell', padding: '0 14px', whiteSpace: wrap ? 'pre-wrap' : 'pre', color: '#dbeafe', wordBreak: wrap ? 'break-word' : 'normal' } }, highlightLine(line) || ' '))))))
+    }
+
+    function DocumentPreview({ path, html, kind }) {
+      const paper = kind === 'sheet'
+        ? { maxWidth: 980, padding: '28px 34px' }
+        : kind === 'slides'
+          ? { maxWidth: 860, padding: '40px 48px' }
+          : { maxWidth: 820, padding: '56px 64px' }
+      return h('div', { style: { display: 'flex', justifyContent: 'center', padding: '8px 0 24px' } },
+        h('div', {
+          className: 'autosci-paper',
+          style: { width: '100%', ...paper, background: '#ffffff', color: '#1f2937', borderRadius: 4,
+            boxShadow: '0 12px 40px rgba(15, 23, 42, .18)', fontFamily: 'Georgia, "Songti SC", "Source Han Serif SC", serif',
+            fontSize: kind === 'sheet' ? 12 : 15, lineHeight: kind === 'sheet' ? 1.5 : 1.85, overflow: 'auto' },
+          dangerouslySetInnerHTML: { __html: html || '' } }))
+    }
+
+    function PreviewToolbar({ selected, project, downloadUrl }) {
+      return h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '6px 4px 10px', flexWrap: 'wrap' } },
+        h('span', { style: { fontSize: 13, fontWeight: 600, wordBreak: 'break-all' } }, selected.path),
+        h('span', { style: { fontSize: 10, padding: '2px 7px', borderRadius: 999, border: '1px solid var(--dsw-alias-border-l1)', ...muted } }, typeLabel(selected.path)),
+        h('span', { style: { flex: 1 } }),
+        h('a', { href: downloadUrl, target: '_blank', rel: 'noreferrer', style: { ...accent, fontSize: 12 } }, '下载原文件'))
+    }
 
     function FilesView({ project }) {
       const [dir, setDir] = useState('')
@@ -352,6 +496,7 @@ window.__ModuleLoader__.load({
       const [selected, setSelected] = useState(null)
       const [loading, setLoading] = useState(false)
       const [error, setError] = useState('')
+      const blobRef = useRef('')
 
       useEffect(() => {
         if (!project) return
@@ -364,20 +509,30 @@ window.__ModuleLoader__.load({
         return () => { alive = false }
       }, [project, dir])
 
+      useEffect(() => () => {
+        if (blobRef.current) URL.revokeObjectURL(blobRef.current)
+      }, [])
+
       const open = async (entry) => {
         if (entry.kind === 'dir') { setDir(entry.path); setSelected(null); return }
-        const ext = (entry.name.split('.').pop() || '').toLowerCase()
-        if (RAW_PREVIEW.has(ext)) {
-          const kind = ext === 'pdf' ? 'pdf' : (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico'].includes(ext) ? 'image' : 'html-raw')
-          setSelected({ path: entry.path, preview: { kind, url: apiUrl('/autosci/api/file', { project, path: entry.path }) } })
-          return
-        }
-        setSelected({ path: entry.path, loading: true })
+        const ext = extOf(entry.name)
+        setSelected({ path: entry.path, entry, loading: true })
         try {
+          if (IMAGE_EXT.has(ext) || ext === 'pdf' || HTML_EXT.has(ext)) {
+            const kind = IMAGE_EXT.has(ext) ? 'image' : ext === 'pdf' ? 'pdf' : 'html-raw'
+            const response = await requestFetch(apiUrl('/autosci/api/file', { project, path: entry.path }), { cache: 'no-store', credentials: 'omit' })
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+            const blob = await response.blob()
+            const url = URL.createObjectURL(blob)
+            if (blobRef.current) URL.revokeObjectURL(blobRef.current)
+            blobRef.current = url
+            setSelected({ path: entry.path, entry, preview: { kind, url } })
+            return
+          }
           const preview = await requestJson(apiUrl('/autosci/api/file', { project, path: entry.path }))
-          setSelected({ path: entry.path, preview })
+          setSelected({ path: entry.path, entry, preview })
         } catch (err) {
-          setSelected({ path: entry.path, error: String(err.message || err) })
+          setSelected({ path: entry.path, entry, error: String(err.message || err) })
         }
       }
 
@@ -392,24 +547,40 @@ window.__ModuleLoader__.load({
           }, part))))
 
       const previewBody = () => {
-        if (!selected) return h('div', { style: muted }, '从左侧选择文件；代码、Markdown、PDF、图片、HTML、DOCX、XLSX、PPTX、CSV、Notebook 可直接预览。')
-        if (selected.loading) return h('div', { style: muted }, '加载预览…')
-        if (selected.error) return h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 13 } }, selected.error)
+        if (!selected) return h('div', { style: { ...muted, padding: 16 } }, '从左侧选择文件；代码、Markdown、PDF、图片、HTML、DOCX、XLSX、PPTX、CSV、Notebook 可直接预览。')
+        if (selected.loading) return h('div', { style: { ...muted, padding: 16 } }, '加载预览…')
+        if (selected.error) return h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 13, padding: 16 } }, selected.error)
         const preview = selected.preview || {}
-        const fileUrl = apiUrl('/autosci/api/file', { project, path: selected.path })
-        if (preview.kind === 'image') return h('img', { src: fileUrl, alt: selected.path, style: { maxWidth: '100%', maxHeight: '75vh', display: 'block', margin: 'auto' } })
-        if (preview.kind === 'pdf') return h('iframe', { src: fileUrl, title: selected.path, style: { width: '100%', height: '75vh', border: 0 } })
-        if (preview.kind === 'html-raw') return h('iframe', { src: fileUrl, title: selected.path, sandbox: '', style: { width: '100%', height: '75vh', border: 0, background: '#fff' } })
-        if (preview.kind === 'text') return h('pre', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12, lineHeight: 1.55, margin: 0 } }, preview.text)
-        if (preview.kind === 'html') return h('div', { className: 'autosci-preview', dangerouslySetInnerHTML: { __html: preview.html || '' } })
-        if (preview.kind === 'binary') return h('div', null,
-          h('div', { style: muted }, '该格式暂不支持内嵌预览，可下载或在本机打开。'),
-          h('a', { href: fileUrl, target: '_blank', rel: 'noreferrer', style: { ...accent } }, '下载 / 打开文件'))
-        return h('div', { style: muted }, '未知预览类型')
+        const ext = extOf(selected.path)
+        if (preview.kind === 'image') return h('div', { style: { padding: '8px 0 24px', textAlign: 'center' } },
+          h('img', { src: preview.url, alt: selected.path, style: { maxWidth: '100%', maxHeight: '76vh', borderRadius: 6, boxShadow: '0 8px 30px rgba(15,23,42,.16)' } }))
+        if (preview.kind === 'pdf') return h('div', null,
+          h('iframe', { src: preview.url, title: selected.path, style: { width: '100%', height: '76vh', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 8, background: '#fff' } }),
+          h('div', { style: { ...muted, fontSize: 12, marginTop: 6 } }, '若内嵌 PDF 被浏览器拦截，可点右上角「下载原文件」或在新窗口打开。'))
+        if (preview.kind === 'html-raw') return h('iframe', { src: preview.url, title: selected.path, sandbox: '', style: { width: '100%', height: '76vh', border: 0, borderRadius: 8, background: '#fff' } })
+        if (preview.kind === 'text') {
+          if (ext === 'md' || ext === 'markdown') {
+            return h('div', { style: { display: 'flex', justifyContent: 'center', padding: '8px 0 24px' } },
+              h('div', { className: 'autosci-paper', style: { width: '100%', maxWidth: 860, padding: '48px 56px', background: '#fff', color: '#1f2937', borderRadius: 4, boxShadow: '0 12px 40px rgba(15,23,42,.16)', fontFamily: 'Georgia, "Songti SC", serif', fontSize: 15, lineHeight: 1.85 } },
+                h(Markdown, { text: preview.text })))
+          }
+          return h(CodePreview, { path: selected.path, text: preview.text })
+        }
+        if (preview.kind === 'html') {
+          if (ext === 'xlsx' || ext === 'xls' || ext === 'csv') return h(DocumentPreview, { path: selected.path, html: preview.html, kind: 'sheet' })
+          if (ext === 'pptx') return h(DocumentPreview, { path: selected.path, html: preview.html, kind: 'slides' })
+          if (ext === 'ipynb') return h(DocumentPreview, { path: selected.path, html: preview.html, kind: 'slides' })
+          return h(DocumentPreview, { path: selected.path, html: preview.html, kind: 'doc' })
+        }
+        if (preview.kind === 'binary') return h('div', { style: { padding: 16 } },
+          h('div', { style: muted }, '该格式暂不支持内嵌预览，可下载或在本机打开。'))
+        return h('div', { style: { ...muted, padding: 16 } }, '未知预览类型')
       }
 
+      const downloadUrl = selected ? apiUrl('/autosci/api/file', { project, path: selected.path, download: '1' }) : '#'
+
       return h('div', { style: { display: 'grid', gridTemplateColumns: '300px 1fr', gap: 12, minHeight: 0 } },
-        h('style', null, `.autosci-preview table{border-collapse:collapse;font-size:12px;margin:8px 0;width:100%} .autosci-preview th,.autosci-preview td{border:1px solid var(--dsw-alias-border-l1);padding:4px 6px;text-align:left;vertical-align:top} .autosci-preview h3{margin:12px 0 4px} .autosci-preview p{margin:4px 0} .autosci-preview .muted{color:var(--dsw-alias-label-secondary)}`),
+        h('style', null, `.autosci-paper h1,.autosci-paper h2,.autosci-paper h3,.autosci-paper h4{font-family:ui-sans-serif,system-ui,"Microsoft YaHei",sans-serif;color:#0f172a;line-height:1.3;margin:1.2em 0 .5em} .autosci-paper h1{font-size:1.7em;border-bottom:1px solid #e5e7eb;padding-bottom:.3em} .autosci-paper h2{font-size:1.35em} .autosci-paper h3{font-size:1.12em} .autosci-paper p{margin:.7em 0} .autosci-paper table{border-collapse:collapse;width:100%;margin:12px 0;font-size:.86em;font-family:ui-sans-serif,system-ui,sans-serif} .autosci-paper th,.autosci-paper td{border:1px solid #d1d5db;padding:6px 9px;text-align:left;vertical-align:top} .autosci-paper th{background:#f3f4f6;font-weight:600} .autosci-paper tr:nth-child(even) td{background:#fafafa} .autosci-paper pre{background:#f8fafc;border:1px solid #e5e7eb;border-radius:6px;padding:10px 12px;overflow:auto;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.6;white-space:pre-wrap} .autosci-paper .muted{color:#6b7280} .autosci-paper ul,.autosci-paper ol{padding-left:1.6em}`),
         h('div', { style: { ...surface, padding: 8, overflow: 'auto' } },
           breadcrumb,
           h('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 8 } },
@@ -417,16 +588,20 @@ window.__ModuleLoader__.load({
               h('button', { key: target, onClick: () => { setDir(target); setSelected(null) }, style: buttonStyle }, label))),
           error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12, marginTop: 8 } }, error) : null,
           loading ? h('div', { style: { ...muted, fontSize: 12, marginTop: 8 } }, '加载中…') : null,
-          entries.map((entry) => h('div', {
-            key: entry.path,
-            onClick: () => open(entry),
-            style: { display: 'flex', justifyContent: 'space-between', gap: 8, padding: '6px 8px', borderRadius: 6,
-              cursor: 'pointer', fontSize: 12, borderBottom: '1px solid var(--dsw-alias-border-l1)' },
-          },
-            h('span', null, `${entry.kind === 'dir' ? '📁' : '📄'} ${entry.name}`),
-            entry.kind === 'file' ? h('span', { style: muted }, entry.size > 1024 ? `${Math.round(entry.size / 1024)} KB` : `${entry.size} B`) : null))),
+          h('div', { style: { marginTop: 8 } },
+            entries.map((entry) => h('div', {
+              key: entry.path,
+              onClick: () => open(entry),
+              style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '7px 8px', borderRadius: 6,
+                cursor: 'pointer', fontSize: 12, background: selected?.path === entry.path ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
+                borderBottom: '1px solid var(--dsw-alias-border-l1)' },
+            },
+              h('span', { style: { display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 } },
+                h('span', { style: { width: 20, textAlign: 'center', fontSize: 11, ...muted } }, fileBadge(entry)),
+                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, entry.name)),
+              entry.kind === 'file' ? h('span', { style: { ...muted, fontSize: 11 } }, entry.size > 1024 ? `${Math.round(entry.size / 1024)} KB` : `${entry.size} B`) : null)))),
         h('div', { style: { ...surface, padding: 16, overflow: 'auto', minHeight: 0 } },
-          selected ? h('div', { style: { fontSize: 12, ...muted, marginBottom: 8 } }, selected.path) : null,
+          selected && !selected.loading && !selected.error ? h(PreviewToolbar, { selected, project, downloadUrl }) : null,
           previewBody()))
     }
 
@@ -437,6 +612,7 @@ window.__ModuleLoader__.load({
       const [log, setLog] = useState(null)
       const [error, setError] = useState('')
       const [tab, setTab] = useState('overview')
+      const [focusRef, setFocusRef] = useState('')
       const [refresh, setRefresh] = useState(0)
 
       useEffect(() => {
@@ -484,9 +660,9 @@ window.__ModuleLoader__.load({
         h('div', { style: { flex: 1, minHeight: 0, overflow: 'auto' } },
           h(Boundary, null,
             tab === 'overview' ? h(Overview, { state, log })
-              : tab === 'reader' ? h(Reader, { project })
+              : tab === 'reader' ? h(Reader, { project, focusRef })
                 : tab === 'files' ? h(FilesView, { project })
-                  : h(GraphView, { project }))))
+                  : h(GraphView, { project, onOpen: (ref) => { setFocusRef(ref); setTab('reader') } }))))
     }
 
     function Settings() {

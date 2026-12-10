@@ -100,23 +100,34 @@ export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
       const url = new URL(request.url)
       const project = url.searchParams.get('project') || config.defaultProject
       const rel = url.searchParams.get('path') || ''
+      const download = url.searchParams.get('download') === '1'
       if (!project) return json(400, { error: 'missing project query parameter' })
       try {
-        const preview = await supervisor.call(project, 'filePreview', { path: rel })
-        if (preview.kind === 'image' || preview.kind === 'pdf' || preview.kind === 'html-raw' || preview.kind === 'binary') {
-          const [{ readFile }, pathModule] = await Promise.all([import('node:fs/promises'), import('node:path')])
+        let preview
+        if (!download) preview = await supervisor.call(project, 'filePreview', { path: rel })
+        if (download || preview.kind === 'image' || preview.kind === 'pdf' || preview.kind === 'html-raw' || preview.kind === 'binary') {
+          const [{ readFile, stat }, pathModule] = await Promise.all([import('node:fs/promises'), import('node:path')])
           const root = pathModule.resolve(project)
           const target = pathModule.resolve(root, rel)
           if (target !== root && !target.startsWith(root + pathModule.sep)) {
             return json(400, { error: 'path escapes the workspace' })
           }
-          const stat = await (await import('node:fs/promises')).stat(target)
-          if (stat.size > 40 * 1024 * 1024) return json(413, { error: 'file larger than 40 MiB' })
+          const info = await stat(target)
+          if (info.size > 40 * 1024 * 1024) return json(413, { error: 'file larger than 40 MiB' })
           const bytes = await readFile(target)
+          const ext = pathModule.extname(target).toLowerCase()
+          const mime = {
+            '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+            '.webp': 'image/webp', '.bmp': 'image/bmp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+            '.pdf': 'application/pdf', '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8',
+            '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          }[ext] || preview?.mime || 'application/octet-stream'
           return new Response(bytes, {
             headers: {
-              'content-type': preview.mime || 'application/octet-stream',
-              'content-disposition': 'inline',
+              'content-type': mime,
+              'content-disposition': download ? `attachment; filename*=UTF-8''${encodeURIComponent(pathModule.basename(target))}` : 'inline',
               'access-control-allow-origin': '*',
               'cache-control': 'no-store',
             },
