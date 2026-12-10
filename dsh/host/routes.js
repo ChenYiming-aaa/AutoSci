@@ -29,7 +29,13 @@ export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
         // fall through to owner check
       }
     }
-    return peer?.principal?.kind === 'owner'
+    if (peer?.principal?.kind === 'owner') return true
+    // The Desktop page lives on dsh-app://app and cannot present the HTTP
+    // server's cookie; the read-only routes accept that page's origin (or the
+    // custom-scheme "null" origin) so the injected token remains optional.
+    const origin = request.headers.get('origin') || ''
+    return origin === 'dsh-app://app' || origin === 'null'
+      || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)
   }
 
   for (const [name, method] of routes) {
