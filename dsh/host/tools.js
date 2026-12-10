@@ -530,8 +530,12 @@ export function registerTools(ctx, supervisor) {
     },
   })
 
-  const runTool = async (exec, project, tool, args) =>
-    call(exec, project, 'runTool', { tool, args: Array.isArray(args) ? args.map(String) : [] })
+  const runTool = async (exec, project, tool, args) => {
+    const workspace = await supervisor.workspaceFor(exec, project)
+    return supervisor.call(workspace, 'runTool', {
+      tool, args: Array.isArray(args) ? args.map(String) : [],
+    }, { timeoutMs: 180000 })
+  }
 
   tool(ctx, {
     name: 'autosci_hiera',
