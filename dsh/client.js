@@ -85,16 +85,12 @@ window.__ModuleLoader__.load({
     }
 
     async function postJson(path, payload) {
-      const response = await fetch(apiUrl(path), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      const text = await response.text()
-      let data = null
-      try { data = text ? JSON.parse(text) : null } catch { data = null }
-      if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`)
-      return data
+      const params = new URLSearchParams()
+      for (const [key, value] of Object.entries(payload || {})) {
+        if (value === undefined || value === null) continue
+        params.set(key, typeof value === 'object' ? JSON.stringify(value) : String(value))
+      }
+      return getJson(`${path}?${params.toString()}`)
     }
 
     function projectQuery(project) {

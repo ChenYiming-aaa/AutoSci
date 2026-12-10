@@ -224,49 +224,38 @@ export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: '/autosci/api/write',
-    handler: async (request, response) => {
-      const send = (status, payload) => {
-        response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*', 'cache-control': 'no-store' })
-        response.end(JSON.stringify(payload))
-      }
-      if (request.method !== 'POST') return send(405, { error: 'POST only' })
+    resource: async (request, peer) => {
+      if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
       const url = new URL(request.url)
-      const tokenOk = clientToken && url.searchParams.get('token') === clientToken
-      const origin = request.headers.origin || ''
-      const originOk = origin === 'dsh-app://app' || origin === 'null' || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)
-      if (!tokenOk && !originOk) return send(403, { error: 'forbidden' })
-      let body
+      const project = url.searchParams.get('project') || config.defaultProject
+      if (!project) return json(400, { error: 'missing project' })
+      const op = url.searchParams.get('op') || ''
       try {
-        const chunks = []
-        for await (const chunk of request) chunks.push(chunk)
-        body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
-      } catch (error) {
-        return send(400, { error: `invalid JSON: ${error.message}` })
-      }
-      const project = body.project || config.defaultProject
-      if (!project) return send(400, { error: 'missing project' })
-      try {
-        if (body.op === 'update') {
-          return send(200, await supervisor.call(project, 'update', {
-            ref: body.ref || '', set: body.set || null, append: body.append || null,
-            transition: body.transition || null, reason: body.reason || '', dryRun: false,
+        if (op === 'update') {
+          let parsed = null
+          if (url.searchParams.get('set')) parsed = JSON.parse(url.searchParams.get('set'))
+          return json(200, await supervisor.call(project, 'update', {
+            ref: url.searchParams.get('ref') || '', set: parsed,
+            transition: url.searchParams.get('transition') || null,
+            reason: url.searchParams.get('reason') || '', dryRun: false,
           }))
         }
-        if (body.op === 'link') {
-          return send(200, await supervisor.call(project, 'link', {
-            from: body.from || '', to: body.to || '', type: body.type || '',
-            evidence: body.evidence || '', confidence: body.confidence || '', dryRun: false,
+        if (op === 'link') {
+          return json(200, await supervisor.call(project, 'link', {
+            from: url.searchParams.get('from') || '', to: url.searchParams.get('to') || '',
+            type: url.searchParams.get('type') || '', evidence: url.searchParams.get('evidence') || '',
+            confidence: url.searchParams.get('confidence') || '', dryRun: false,
           }))
         }
-        if (body.op === 'log') {
-          return send(200, await supervisor.call(project, 'log', { message: body.message || '', skill: 'autosci' }))
+        if (op === 'log') {
+          return json(200, await supervisor.call(project, 'log', { message: url.searchParams.get('message') || '', skill: 'autosci' }))
         }
-        if (body.op === 'regenerate') {
-          return send(200, await supervisor.call(project, 'regenerate', { kind: body.kind || 'index' }, { timeoutMs: 60000 }))
+        if (op === 'regenerate') {
+          return json(200, await supervisor.call(project, 'regenerate', { kind: url.searchParams.get('kind') || 'index' }, { timeoutMs: 60000 }))
         }
-        return send(400, { error: 'op must be update | link | log | regenerate' })
+        return json(400, { error: 'op must be update | link | log | regenerate' })
       } catch (error) {
-        return send(500, { error: String(error?.message || error), code: error?.code })
+        return json(500, { error: String(error?.message || error), code: error?.code })
       }
     },
   }))
