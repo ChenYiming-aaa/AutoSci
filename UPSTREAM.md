@@ -41,7 +41,7 @@ git tag dsh-vX.Y.Z && git push origin dsh/main --tags
 
 | 日期 | 文件 | 原因 | 影响 | 测试 |
 |---|---|---|---|---|
-| — | — | 暂无（当前为 scaffold） | — | — |
+| 2026-12-10 | `tools/research_wiki.py::_is_linked_worktree` / `_refuse_in_linked_worktree` | Windows 中文路径下 `subprocess` 默认 GBK 解码失败，导致 `rebuild-context-brief` / `rebuild-open-questions` 抛 `NoneType.strip`；且原实现用引擎 cwd 而非 wiki 仓库 | 两个 rebuild 命令能在任意 cwd、非 ASCII 路径下工作；签名新增可选 `wiki_root` | `dsh` merge 冒烟 + 直接调用两函数 |
 
 ## 已验证（2026-12-10，DSH Desktop 0.2.2-rc.5 / Windows 11）
 
