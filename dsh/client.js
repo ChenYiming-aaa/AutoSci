@@ -26,12 +26,56 @@ window.__ModuleLoader__.load({
       try { window.localStorage.setItem('autosci.project', value) } catch {}
     }
 
+    function autosciBoot() {
+      try {
+        const boot = window.__AUTOSCI__
+        return boot && typeof boot === 'object' ? boot : null
+      } catch {
+        return null
+      }
+    }
+
+    function hostBase() {
+      const boot = autosciBoot()
+      if (boot && typeof boot.origin === 'string' && boot.origin) return boot.origin.replace(/\/+$/, '')
+      try {
+        const transport = window.__DSH_TRANSPORT__
+        if (transport && transport.streamBaseUrl) {
+          const url = new URL(String(transport.streamBaseUrl))
+          return url.origin
+        }
+      } catch {}
+      try {
+        return String(window.location?.origin || '').replace(/\/+$/, '')
+      } catch {
+        return ''
+      }
+    }
+
+    function requestFetch(input, init) {
+      try {
+        const transport = window.__DSH_TRANSPORT__
+        if (transport && typeof transport.fetch === 'function') return transport.fetch(input, init)
+      } catch {}
+      return fetch(input, init)
+    }
+
     async function getJson(path) {
-      const response = await fetch(path, { cache: 'no-store' })
+      const base = hostBase()
+      let url = base && path.startsWith('/') ? `${base}${path}` : path
+      const boot = autosciBoot()
+      if (boot && boot.token) {
+        try {
+          const parsed = new URL(url, base || undefined)
+          parsed.searchParams.set('token', String(boot.token))
+          url = parsed.href
+        } catch {}
+      }
+      const response = await requestFetch(url, { cache: 'no-store', credentials: 'omit' })
       const text = await response.text()
       let data
       try { data = text ? JSON.parse(text) : {} } catch { data = { error: text } }
-      if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`)
+      if (!response.ok) throw new Error(`${data.error || 'request failed'} (${response.status}) ${url}`)
       return data
     }
 

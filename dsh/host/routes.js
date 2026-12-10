@@ -2,7 +2,7 @@
  * Read-only HTTP routes for the Research view. Same-origin fetch from the
  * Web client; owner peer only. Writes stay in the conversation tools.
  */
-export function registerRoutes(ctx, supervisor, config = {}) {
+export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
   const routes = [
     ['state', 'state'],
     ['entities', 'list'],
@@ -14,15 +14,30 @@ export function registerRoutes(ctx, supervisor, config = {}) {
 
   const json = (status, payload) => new Response(JSON.stringify(payload), {
     status,
-    headers: { 'content-type': 'application/json; charset=utf-8' },
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'access-control-allow-origin': '*',
+      'cache-control': 'no-store',
+    },
   })
+
+  const authorized = (request, peer) => {
+    if (clientToken) {
+      try {
+        if (new URL(request.url).searchParams.get('token') === clientToken) return true
+      } catch {
+        // fall through to owner check
+      }
+    }
+    return peer?.principal?.kind === 'owner'
+  }
 
   for (const [name, method] of routes) {
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact',
       path: `/autosci/api/${name}`,
       resource: async (request, peer) => {
-        if (!peer || peer.principal?.kind !== 'owner') return json(403, { error: 'forbidden' })
+        if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
         const url = new URL(request.url)
         const project = url.searchParams.get('project') || config.defaultProject
         if (!project) return json(400, { error: 'missing project query parameter' })
@@ -45,7 +60,7 @@ export function registerRoutes(ctx, supervisor, config = {}) {
     kind: 'exact',
     path: '/autosci/api/config',
     resource: async (request, peer) => {
-      if (!peer || peer.principal?.kind !== 'owner') return json(403, { error: 'forbidden' })
+      if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
       return json(200, {
         defaultProject: config.defaultProject || null,
         python: supervisor.python,
@@ -59,7 +74,7 @@ export function registerRoutes(ctx, supervisor, config = {}) {
     kind: 'exact',
     path: '/autosci/api/health',
     resource: async (request, peer) => {
-      if (!peer || peer.principal?.kind !== 'owner') return json(403, { error: 'forbidden' })
+      if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
       return json(200, { ok: true, plugin: 'autosci', python: supervisor.python })
     },
   }))
