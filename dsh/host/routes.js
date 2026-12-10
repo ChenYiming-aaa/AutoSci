@@ -104,11 +104,11 @@ export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
       if (!project) return json(400, { error: 'missing project query parameter' })
       try {
         let preview
-        if (!download) preview = await supervisor.call(project, 'filePreview', { path: rel })
+        if (!download) preview = await supervisor.call(project, 'filePreview', { path: rel }, { timeoutMs: 120000 })
         if (download || preview.kind === 'image' || preview.kind === 'pdf' || preview.kind === 'html-raw' || preview.kind === 'binary') {
           const [{ readFile, stat }, pathModule] = await Promise.all([import('node:fs/promises'), import('node:path')])
           const root = pathModule.resolve(project)
-          const target = pathModule.resolve(root, rel)
+          const target = preview?.file ? pathModule.resolve(preview.file) : pathModule.resolve(root, rel)
           if (target !== root && !target.startsWith(root + pathModule.sep)) {
             return json(400, { error: 'path escapes the workspace' })
           }

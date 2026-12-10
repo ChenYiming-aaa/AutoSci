@@ -5,13 +5,19 @@ Kept outside workspace.py because it is presentation-only: no wiki mutation.
 from __future__ import annotations
 
 import csv
+import hashlib
 import html
 import io
 import json
 import mimetypes
+import os
+import threading
 from pathlib import Path
 
 from .contract import EngineError
+
+OFFICE_EXT = {".docx", ".xlsx", ".pptx", ".doc", ".xls", ".ppt"}
+_OFFICE_LOCK = threading.Lock()
 
 TEXT_EXT = {
     ".txt", ".md", ".markdown", ".rst", ".tex", ".bib", ".py", ".js", ".jsx", ".ts", ".tsx",
@@ -137,6 +143,88 @@ def _ipynb(path: Path) -> str:
     return "".join(parts) or "<p class='muted'>empty notebook</p>"
 
 
+def _office_pdf(root: Path, path: Path) -> str | None:
+    """Render a Word/Excel/PowerPoint file to PDF with installed Microsoft Office.
+
+    Uses COM automation on Windows. Results are cached under .autosci/preview and
+    keyed by path + mtime + size, so repeated previews are instant.
+    """
+    if os.name != "nt":
+        return None
+    try:
+        import pythoncom
+        import win32com.client
+    except ImportError:
+        return None
+    stat = path.stat()
+    key = hashlib.sha1(f"{path.resolve()}|{stat.st_mtime_ns}|{stat.st_size}".encode()).hexdigest()[:20]
+    cache_dir = root / ".autosci" / "preview"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    target = cache_dir / f"{key}.pdf"
+    if target.exists() and target.stat().st_size > 0:
+        return str(target)
+    suffix = path.suffix.lower()
+    with _OFFICE_LOCK:
+        if target.exists() and target.stat().st_size > 0:
+            return str(target)
+        pythoncom.CoInitialize()
+        app = None
+        opened = None
+        try:
+            if suffix in (".docx", ".doc"):
+                app = win32com.client.DispatchEx("Word.Application")
+                app.Visible = False
+                app.DisplayAlerts = 0
+                try:
+                    app.AutomationSecurity = 3
+                except Exception:
+                    pass
+                opened = app.Documents.Open(str(path), ReadOnly=True)
+                opened.ExportAsFixedFormat(str(target), 17)
+                opened.Close(False)
+                opened = None
+            elif suffix in (".xlsx", ".xls"):
+                app = win32com.client.DispatchEx("Excel.Application")
+                app.Visible = False
+                app.DisplayAlerts = False
+                try:
+                    app.AutomationSecurity = 3
+                except Exception:
+                    pass
+                opened = app.Workbooks.Open(str(path), ReadOnly=True)
+                opened.ExportAsFixedFormat(0, str(target))
+                opened.Close(False)
+                opened = None
+            elif suffix in (".pptx", ".ppt"):
+                app = win32com.client.DispatchEx("PowerPoint.Application")
+                try:
+                    app.AutomationSecurity = 3
+                except Exception:
+                    pass
+                try:
+                    opened = app.Presentations.Open(str(path), ReadOnly=True, WithWindow=False)
+                except Exception:
+                    opened = app.Presentations.Open(str(path), ReadOnly=True)
+                opened.SaveAs(str(target), 32)
+                opened.Close()
+                opened = None
+        except Exception:
+            return None
+        finally:
+            try:
+                if opened is not None:
+                    opened.Close(False)
+            except Exception:
+                pass
+            try:
+                if app is not None:
+                    app.Quit()
+            except Exception:
+                pass
+            pythoncom.CoUninitialize()
+    return str(target) if target.exists() and target.stat().st_size > 0 else None
+
+
 def preview_file(root: Path, rel: str) -> dict:
     path = _safe(root, rel)
     if not path.exists() or not path.is_file():
@@ -152,6 +240,10 @@ def preview_file(root: Path, rel: str) -> dict:
         text = path.read_text(encoding="utf-8", errors="replace")
         return {"path": rel, "kind": "text", "text": text[:200000], "truncated": len(text) > 200000,
                 "language": suffix.lstrip(".")}
+    if suffix in OFFICE_EXT:
+        rendered = _office_pdf(root, path)
+        if rendered:
+            return {"path": rel, "kind": "pdf", "mime": "application/pdf", "file": rendered, "converted": True}
     if suffix == ".docx":
         return {"path": rel, "kind": "html", "html": _docx(path)}
     if suffix in (".xlsx", ".xlsm"):
