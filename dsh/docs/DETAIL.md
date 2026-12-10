@@ -9,7 +9,7 @@
 - 发现：arXiv 关键词检索候选（不写库）。
 - Git 工作流：worktree 并行、顺序 merge、push/PR、tag + manifest + bundle 留档。
 - UI：「科研」视图（概览/阅读）、设置页、`autosci_*` 工具卡。
-- 技能：`autosci`、`autosci-init`、`autosci-check`、`autosci-write`、`autosci-discover`、`autosci-ingest`。
+- 技能：`autosci`、`autosci-init`、`autosci-check`、`autosci-write`、`autosci-discover`、`autosci-ingest`、`autosci-ideate`、`autosci-review`、`autosci-exp-design`。
 
 ## 安装
 
