@@ -14,7 +14,7 @@ dsh/
 ├── client.js                 # Research 视图 / 设置页 / 工具卡（无构建）
 ├── host/                     # 工具 / 路由 / 技能 / 引擎守护
 ├── engine/                   # Python 引擎（linked 或 packed）
-├── skills/                   # 技能目录（当前 20 个，目标 26）
+├── skills/                   # 26 个技能
 ├── workspace-template/       # 一键建库模板
 └── locale/  icon.svg
 ```
@@ -23,7 +23,7 @@ dsh/
 
 - 引擎：health/state/list/get/create/update/link/lint/log/context/graph/init + worktree/git/merge/publish/archive。
 - Host 工具：16 个 `autosci_*`，全部 effect-owned；只读路由 `/autosci/api/*`（owner peer）。
-- 技能：20 个中文技能（`autosci`、`init`、`check`、`write`、`discover`、`ingest`、`ideate`、`review`、`exp-design/run/status`、`daily`、`paper-plan/draft/compile`、`refine`、`survey`、`novelty`、`rebase`、`migrate`）。
+- 技能：26 个中文技能（`autosci` 入口 + 初始化/校验/写作/发现/入库/选题/评审/实验设计\\-运行\\-状态\\-评估/日报/论文规划\\-起草\\-编译/精读/综述/新颖性/引用/复现/海报/同步/迁移/周报）。
 - UI：`conversation.view` 的「科研」视图（概览/阅读）、`settings.section` 的 AutoSci 页、`autosci_*` 工具卡。
 - 安全：随机 token、loopback、路径限制、写前备份、默认不 force、不直推 main。
 
