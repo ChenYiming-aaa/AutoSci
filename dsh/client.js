@@ -412,6 +412,9 @@ window.__ModuleLoader__.load({
         h('style', null, `.autosci-preview table{border-collapse:collapse;font-size:12px;margin:8px 0;width:100%} .autosci-preview th,.autosci-preview td{border:1px solid var(--dsw-alias-border-l1);padding:4px 6px;text-align:left;vertical-align:top} .autosci-preview h3{margin:12px 0 4px} .autosci-preview p{margin:4px 0} .autosci-preview .muted{color:var(--dsw-alias-label-secondary)}`),
         h('div', { style: { ...surface, padding: 8, overflow: 'auto' } },
           breadcrumb,
+          h('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 8 } },
+            [['samples', '样例'], ['raw/papers', 'raw/papers'], ['outputs', 'outputs'], ['wiki', 'wiki']].map(([target, label]) =>
+              h('button', { key: target, onClick: () => { setDir(target); setSelected(null) }, style: buttonStyle }, label))),
           error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12, marginTop: 8 } }, error) : null,
           loading ? h('div', { style: { ...muted, fontSize: 12, marginTop: 8 } }, '加载中…') : null,
           entries.map((entry) => h('div', {
@@ -524,12 +527,32 @@ window.__ModuleLoader__.load({
         open ? h('pre', { style: { whiteSpace: 'pre-wrap', maxHeight: 320, overflow: 'auto', marginTop: 8 } }, detail) : null)
     }
 
+    function AutoSciIcon() {
+      return h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, 'aria-hidden': true, style: { display: 'block' } },
+        h('circle', { cx: 12, cy: 12, r: 3, fill: 'currentColor' }),
+        h('circle', { cx: 5, cy: 6, r: 2, fill: 'currentColor', opacity: 0.8 }),
+        h('circle', { cx: 19, cy: 6, r: 2, fill: 'currentColor', opacity: 0.8 }),
+        h('circle', { cx: 5, cy: 18, r: 2, fill: 'currentColor', opacity: 0.8 }),
+        h('circle', { cx: 19, cy: 18, r: 2, fill: 'currentColor', opacity: 0.8 }),
+        h('path', { d: 'M12 9V6M9 12H6M15 12h3M12 15v3', stroke: 'currentColor', strokeWidth: 1.4, fill: 'none' }))
+    }
+
+    function AutoSciPanel() {
+      return h(Boundary, null, h(ResearchView))
+    }
+
     return {
       inject: ['slots'],
       apply(ctx) {
         ctx.slots.inject('conversation.view', () => ctx.slots.register({
           name: 'conversation.view', id: 'autosci-research', order: 20, label: '科研',
         }, () => h(Boundary, null, h(ResearchView))))
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist', id: 'autosci-panel', order: 5, label: 'AutoSci',
+        }, AutoSciIcon))
+        ctx.slots.inject('main', () => ctx.slots.register({
+          name: 'main', key: 'autosci-panel',
+        }, AutoSciPanel))
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section', id: 'autosci', order: 90, label: 'AutoSci',
         }, () => h(Boundary, null, h(Settings))))
