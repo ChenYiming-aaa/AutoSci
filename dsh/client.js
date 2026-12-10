@@ -20,10 +20,10 @@ window.__ModuleLoader__.load({
     }
 
     function getStoredProject() {
-      try { return window.localStorage.getItem('autosci.project') || '' } catch { return '' }
+      try { return window.localStorage.getItem('autosci.project.v2') || window.localStorage.getItem('autosci.project') || '' } catch { return '' }
     }
     function storeProject(value) {
-      try { window.localStorage.setItem('autosci.project', value) } catch {}
+      try { window.localStorage.setItem('autosci.project.v2', value) } catch {}
     }
 
     function autosciBoot() {
@@ -1396,9 +1396,63 @@ window.__ModuleLoader__.load({
           previewBody()))
     }
 
+    function ProjectManager({ projects, current, defaultProject, onClose, onSwitch, onRemove, onDefault, refresh }) {
+      const [busy, setBusy] = useState('')
+      const [error, setError] = useState('')
+      const total = projects.reduce((acc, item) => {
+        const counts = item.state?.counts || {}
+        for (const key of ['papers', 'concepts', 'ideas', 'methods', 'experiments', 'edges']) acc[key] = (acc[key] || 0) + (counts[key] || 0)
+        return acc
+      }, {})
+      const run = async (action, path, label) => {
+        setBusy(path); setError('')
+        try {
+          await getJson(`/autosci/api/projects?action=${action}&path=${encodeURIComponent(path)}`)
+          await refresh()
+        } catch (err) { setError(String(err.message || err)) } finally { setBusy('') }
+      }
+      return h('div', { style: { position: 'fixed', inset: 0, zIndex: 220, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 } },
+        h('div', { style: { width: 'min(860px, 100%)', maxHeight: '86vh', overflow: 'auto', background: 'var(--dsw-alias-bg-overlay)', border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 12, padding: 16 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 } },
+            h('strong', { style: { fontSize: 15 } }, '全部科研项目'),
+            h('span', { style: { ...muted, fontSize: 11 } }, `${projects.length} 个项目`),
+            h('span', { style: { flex: 1 } }),
+            h('button', { onClick: onClose, style: buttonStyle }, '关闭')),
+          h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))', gap: 6, marginBottom: 10 } },
+            [['papers', '论文'], ['concepts', '概念'], ['ideas', '想法'], ['methods', '方法'], ['experiments', '实验'], ['edges', '边']].map(([key, label]) =>
+              h('div', { key, style: { ...surface, padding: 7, textAlign: 'center' } },
+                h('div', { style: { fontSize: 16, fontWeight: 700 } }, total[key] || 0),
+                h('div', { style: { ...muted, fontSize: 10 } }, label)))),
+          error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12, marginBottom: 8 } }, error) : null,
+          h('div', { style: { display: 'grid', gap: 6 } },
+            projects.map((item) => {
+              const counts = item.state?.counts || {}
+              const git = item.state?.git
+              const isCurrent = item.path === current
+              return h('div', { key: item.path, style: { ...surface, padding: 9, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+                h('div', { style: { flex: 1, minWidth: 220 } },
+                  h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+                    h('strong', { style: { fontSize: 12 } }, item.name || item.path),
+                    isCurrent ? h('span', { style: { fontSize: 9, padding: '1px 6px', borderRadius: 999, background: 'var(--dsw-alias-brand-primary)', color: '#fff' } }, '当前') : null,
+                    item.path === defaultProject ? h('span', { style: { ...muted, fontSize: 9 } }, '默认') : null,
+                    !item.exists ? h('span', { style: { fontSize: 9, color: 'var(--dsw-alias-state-error-primary)' } }, '路径不存在') : null),
+                  h('div', { style: { ...muted, fontSize: 10, wordBreak: 'break-all' } }, item.path),
+                  h('div', { style: { ...muted, fontSize: 10, marginTop: 2 } },
+                    item.state?.initialized ? `papers ${counts.papers || 0} · concepts ${counts.concepts || 0} · ideas ${counts.ideas || 0} · edges ${counts.edges || 0}` : '未初始化',
+                    git?.isRepo ? ` · ${git.branch || '?'}${git.dirty ? ' (dirty)' : ''}` : '')),
+                h('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap' } },
+                  h('button', { onClick: () => onSwitch(item.path), disabled: isCurrent || !item.exists, style: { ...buttonStyle, padding: '3px 8px', fontSize: 11 } }, isCurrent ? '已打开' : '切换'),
+                  h('button', { onClick: () => run('default', item.path), disabled: busy === item.path, style: { ...buttonStyle, padding: '3px 8px', fontSize: 11 } }, '设为默认'),
+                  h('button', { onClick: () => run('remove', item.path), disabled: busy === item.path || projects.length <= 1, style: { ...buttonStyle, padding: '3px 8px', fontSize: 11 } }, '移除')))
+            }))))
+    }
+
     function ResearchView() {
       const [project, setProject] = useState(getStoredProject)
       const [draft, setDraft] = useState(getStoredProject)
+      const [projects, setProjects] = useState([])
+      const [defaultProject, setDefaultProject] = useState('')
+      const [managerOpen, setManagerOpen] = useState(false)
       const [state, setState] = useState(null)
       const [log, setLog] = useState(null)
       const [error, setError] = useState('')
@@ -1409,14 +1463,32 @@ window.__ModuleLoader__.load({
       const [searchRows, setSearchRows] = useState([])
       const [showSearch, setShowSearch] = useState(false)
 
+      const loadProjects = async () => {
+        const value = await getJson('/autosci/api/projects')
+        setProjects(value.projects || [])
+        setDefaultProject(value.default || '')
+        return value
+      }
+
       useEffect(() => {
         let alive = true
-        if (!project) {
-          getJson('/autosci/api/config').then((config) => {
-            if (alive && config.defaultProject) { setProject(config.defaultProject); setDraft(config.defaultProject) }
-          }).catch(() => {})
-          return () => { alive = false }
-        }
+        getJson('/autosci/api/projects')
+          .then((value) => {
+            if (!alive) return
+            setProjects(value.projects || [])
+            setDefaultProject(value.default || '')
+            if (!project) {
+              const preferred = value.default || value.projects?.[0]?.path || ''
+              if (preferred) { setProject(preferred); setDraft(preferred); storeProject(preferred) }
+            }
+          })
+          .catch(() => {})
+        return () => { alive = false }
+      }, [refresh])
+
+      useEffect(() => {
+        let alive = true
+        if (!project) return () => { alive = false }
         setError('')
         Promise.all([
           getJson(`/autosci/api/state${projectQuery(project)}`),
@@ -1438,24 +1510,62 @@ window.__ModuleLoader__.load({
         return () => { alive = false; clearTimeout(timer) }
       }, [query, project])
 
-      const save = () => {
-        const value = draft.trim()
-        storeProject(value)
-        setProject(value)
+      const switchProject = (value) => {
+        const path = String(value || '').trim()
+        if (!path) return
+        storeProject(path)
+        setDraft(path)
+        setProject(path)
+        setTab('overview')
+        setFocusRef('')
         setRefresh((n) => n + 1)
+      }
+      const save = () => switchProject(draft)
+      const addCurrent = async () => {
+        const value = draft.trim()
+        if (!value) return
+        try {
+          await getJson(`/autosci/api/projects?action=add&path=${encodeURIComponent(value)}`)
+          switchProject(value)
+        } catch (err) { setError(String(err.message || err)) }
+      }
+      const initialize = async () => {
+        if (!project) return
+        try {
+          await getJson(`/autosci/api/write?project=${encodeURIComponent(project)}&op=init`)
+          setRefresh((n) => n + 1)
+        } catch (err) { setError(String(err.message || err)) }
       }
 
       return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, padding: 16, height: '100%', boxSizing: 'border-box', background: 'var(--dsw-alias-bg-base)' } },
         h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
           h('div', { style: { fontSize: 18, fontWeight: 700 } }, 'AutoSci 科研工作站'),
+          h('select', {
+            value: project || '',
+            onChange: (event) => switchProject(event.target.value),
+            title: '切换项目',
+            style: { maxWidth: 260, padding: '6px 8px', borderRadius: 8, fontSize: 12,
+              border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)', color: 'inherit' },
+          },
+            !projects.some((item) => item.path === project) && project ? h('option', { value: project }, project) : null,
+            projects.map((item) => h('option', { key: item.path, value: item.path }, `${item.name || item.path}${item.exists === false ? ' (缺失)' : ''}`))),
           h('input', {
             value: draft, onChange: (event) => setDraft(event.target.value),
             placeholder: '科研项目绝对路径', spellCheck: false,
-            style: { flex: 1, minWidth: 260, padding: '6px 10px', borderRadius: 8,
+            style: { flex: 1, minWidth: 220, padding: '6px 10px', borderRadius: 8,
               border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)', color: 'inherit' },
           }),
           h('button', { onClick: save, style: buttonStyle }, '打开'),
+          h('button', { onClick: addCurrent, style: buttonStyle }, '加入项目'),
+          h('button', { onClick: () => setManagerOpen(true), style: buttonStyle }, `项目管理${projects.length ? ` (${projects.length})` : ''}`),
+          state && state.initialized === false ? h('button', { onClick: initialize, style: buttonStyle }, '初始化此目录') : null,
           h('button', { onClick: () => setRefresh((n) => n + 1), style: buttonStyle }, '刷新')),
+        managerOpen ? h(ProjectManager, {
+          projects, current: project, defaultProject,
+          onClose: () => setManagerOpen(false),
+          onSwitch: (path) => { switchProject(path); setManagerOpen(false) },
+          refresh: async () => { await loadProjects(); setRefresh((n) => n + 1) },
+        }) : null,
         h('div', { style: { display: 'flex', gap: 6 } },
           [['overview', '概览'], ['reader', '阅读'], ['tags', '标签'], ['files', '文件'], ['graph', '图谱']].map(([item, label]) => h('button', {
             key: item, onClick: () => setTab(item),

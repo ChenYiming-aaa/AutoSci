@@ -2,6 +2,8 @@
  * Read-only HTTP routes for the Research view. Same-origin fetch from the
  * Web client; owner peer only. Writes stay in the conversation tools.
  */
+import { addProject, readRegistry, removeProject, setDefaultProject } from './projects.js'
+
 export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
   const routes = [
     ['state', 'state'],
@@ -61,6 +63,42 @@ export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
       },
     }))
   }
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/autosci/api/projects',
+    resource: async (request, peer) => {
+      if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
+      const url = new URL(request.url)
+      const action = url.searchParams.get('action') || 'list'
+      const projectPath = url.searchParams.get('path') || ''
+      try {
+        let registry = await readRegistry()
+        if (action === 'add' && projectPath) registry = await addProject(projectPath)
+        if (action === 'remove' && projectPath) registry = await removeProject(projectPath)
+        if (action === 'default' && projectPath) registry = await setDefaultProject(projectPath)
+        const [{ stat }, pathModule] = await Promise.all([import('node:fs/promises'), import('node:path')])
+        const projects = []
+        for (const project of registry.projects) {
+          let exists = false
+          try { exists = (await stat(project)).isDirectory() } catch {}
+          let state = null
+          if (exists) {
+            try { state = await supervisor.call(project, 'state', {}, { timeoutMs: 6000 }) } catch {}
+          }
+          projects.push({
+            path: project,
+            name: pathModule.basename(project) || project,
+            exists,
+            state,
+          })
+        }
+        return json(200, { projects, default: registry.default || projects[0]?.path || null })
+      } catch (error) {
+        return json(500, { error: String(error?.message || error) })
+      }
+    },
+  }))
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -269,7 +307,10 @@ export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
         if (op === 'regenerate') {
           return json(200, await supervisor.call(project, 'regenerate', { kind: url.searchParams.get('kind') || 'index' }, { timeoutMs: 60000 }))
         }
-        return json(400, { error: 'op must be update | link | log | regenerate' })
+        if (op === 'init') {
+          return json(200, await supervisor.call(project, 'init', { topic: url.searchParams.get('topic') || '' }, { timeoutMs: 60000 }))
+        }
+        return json(400, { error: 'op must be update | link | log | regenerate | init' })
       } catch (error) {
         return json(500, { error: String(error?.message || error), code: error?.code })
       }
