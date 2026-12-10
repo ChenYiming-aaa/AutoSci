@@ -767,6 +767,7 @@ window.__ModuleLoader__.load({
       'sql', 'css', 'scss', 'xml', 'json', 'jsonl', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'sh', 'ps1', 'bat', 'tex', 'bib', 'r', 'm', 'jl', 'lua', 'vue', 'svelte'])
     const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico'])
     const HTML_EXT = new Set(['html', 'htm'])
+    const OFFICE_EXT = new Set(['docx', 'xlsx', 'pptx', 'doc', 'xls', 'ppt'])
     const CODE_KEYWORDS = new Set(('def class return if elif else for while in import from as with try except finally raise ' +
       'function const let var interface type export default async await new this typeof instanceof extends implements ' +
       'public private protected static void int float double char bool string struct enum namespace using template typename ' +
@@ -898,6 +899,25 @@ window.__ModuleLoader__.load({
             blobRef.current = url
             setSelected({ path: entry.path, entry, preview: { kind, url } })
             return
+          }
+          if (OFFICE_EXT.has(ext)) {
+            const response = await requestFetch(apiUrl('/autosci/api/file', { project, path: entry.path }), { cache: 'no-store', credentials: 'omit' })
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+            const type = (response.headers.get('content-type') || '').toLowerCase()
+            if (type.includes('application/pdf')) {
+              const blob = await response.blob()
+              const url = URL.createObjectURL(blob)
+              if (blobRef.current) URL.revokeObjectURL(blobRef.current)
+              blobRef.current = url
+              setSelected({ path: entry.path, entry, preview: { kind: 'pdf', url, converted: true } })
+              return
+            }
+            if (type.includes('application/json')) {
+              const preview = await response.json()
+              setSelected({ path: entry.path, entry, preview })
+              return
+            }
+            throw new Error(`Office 预览返回了未知类型：${type || 'unknown'}`)
           }
           const preview = await requestJson(apiUrl('/autosci/api/file', { project, path: entry.path }))
           setSelected({ path: entry.path, entry, preview })
