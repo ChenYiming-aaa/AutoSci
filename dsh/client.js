@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
     }
 
     function getStoredProject() {
-      try { return window.localStorage.getItem('autosci.project.v2') || window.localStorage.getItem('autosci.project') || '' } catch { return '' }
+      try { return window.localStorage.getItem('autosci.project.v2') || '' } catch { return '' }
     }
     function storeProject(value) {
       try { window.localStorage.setItem('autosci.project.v2', value) } catch {}
@@ -1540,6 +1540,7 @@ window.__ModuleLoader__.load({
       return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, padding: 16, height: '100%', boxSizing: 'border-box', background: 'var(--dsw-alias-bg-base)' } },
         h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
           h('div', { style: { fontSize: 18, fontWeight: 700 } }, 'AutoSci 科研工作站'),
+          h('span', { style: { ...muted, fontSize: 11 } }, '项目'),
           h('select', {
             value: project || '',
             onChange: (event) => switchProject(event.target.value),
