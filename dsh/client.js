@@ -167,6 +167,85 @@ window.__ModuleLoader__.load({
           : h('div', { style: muted }, '从左侧选择一篇论文/概念/想法。')))
     }
 
+    const KIND_COLORS = {
+      papers: '#38bdf8', concepts: '#a78bfa', topics: '#34d399', people: '#fbbf24',
+      ideas: '#f472b6', methods: '#fb923c', experiments: '#22d3ee',
+      Summary: '#e2e8f0', foundations: '#94a3b8',
+    }
+
+    function GraphView({ project }) {
+      const [graph, setGraph] = useState(null)
+      const [error, setError] = useState('')
+      useEffect(() => {
+        let alive = true
+        setError('')
+        getJson(`/autosci/api/graph${projectQuery(project)}&limit=500`)
+          .then((data) => { if (alive) setGraph(data) })
+          .catch((err) => { if (alive) { setGraph(null); setError(String(err.message || err)) } })
+        return () => { alive = false }
+      }, [project])
+
+      const layout = useMemo(() => {
+        const nodes = (graph?.nodes || []).slice(0, 220)
+        const width = 760, height = 520
+        const positions = new Map()
+        nodes.forEach((node, index) => {
+          const angle = (index / Math.max(1, nodes.length)) * Math.PI * 2
+          positions.set(node.id, {
+            x: width / 2 + Math.cos(angle) * (140 + (index % 7) * 18),
+            y: height / 2 + Math.sin(angle) * (110 + (index % 5) * 16),
+          })
+        })
+        const edges = (graph?.edges || []).filter((edge) => positions.has(edge.from) && positions.has(edge.to))
+        for (let step = 0; step < 90; step++) {
+          const alpha = 1 - step / 90
+          nodes.forEach((a, i) => {
+            const pa = positions.get(a.id)
+            nodes.forEach((b, j) => {
+              if (i >= j) return
+              const pb = positions.get(b.id)
+              const dx = pa.x - pb.x, dy = pa.y - pb.y
+              const dist = Math.max(8, Math.hypot(dx, dy))
+              const push = (900 / (dist * dist)) * alpha
+              pa.x += (dx / dist) * push; pa.y += (dy / dist) * push
+              pb.x -= (dx / dist) * push; pb.y -= (dy / dist) * push
+            })
+            pa.x += (width / 2 - pa.x) * 0.002
+            pa.y += (height / 2 - pa.y) * 0.002
+            pa.x = Math.max(24, Math.min(width - 24, pa.x))
+            pa.y = Math.max(24, Math.min(height - 24, pa.y))
+          })
+          edges.forEach((edge) => {
+            const pa = positions.get(edge.from), pb = positions.get(edge.to)
+            const dx = pb.x - pa.x, dy = pb.y - pa.y
+            pa.x += dx * 0.012; pa.y += dy * 0.012
+            pb.x -= dx * 0.012; pb.y -= dy * 0.012
+          })
+        }
+        return { nodes, edges, positions, width, height }
+      }, [graph])
+
+      if (error) return h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 13 } }, error)
+      if (!graph) return h('div', { style: muted }, '加载图谱…')
+      return h('div', { style: { ...surface, padding: 12 } },
+        h('div', { style: { display: 'flex', gap: 12, marginBottom: 8, fontSize: 12, ...muted } },
+          h('span', null, `节点 ${graph.totalNodes} · 边 ${graph.totalEdges}`),
+          h('span', null, `显示 ${layout.nodes.length} 个节点`)),
+        h('svg', { viewBox: `0 0 ${layout.width} ${layout.height}`, style: { width: '100%', height: 'auto', display: 'block' } },
+          layout.edges.map((edge, index) => {
+            const a = layout.positions.get(edge.from), b = layout.positions.get(edge.to)
+            if (!a || !b) return null
+            return h('line', { key: `e-${index}`, x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+              stroke: 'var(--dsw-alias-border-l1)', strokeWidth: 1, opacity: 0.7 })
+          }),
+          layout.nodes.map((node) => {
+            const p = layout.positions.get(node.id)
+            return h('g', { key: node.id },
+              h('circle', { cx: p.x, cy: p.y, r: 6, fill: KIND_COLORS[node.kind] || '#94a3b8', opacity: 0.95 }),
+              h('title', null, `${node.kind}/${node.id.split('/').slice(1).join('/')}\n${node.label || ''}`))
+          })))
+    }
+
     function ResearchView() {
       const [project, setProject] = useState(getStoredProject)
       const [draft, setDraft] = useState(getStoredProject)
@@ -213,13 +292,15 @@ window.__ModuleLoader__.load({
           h('button', { onClick: save, style: buttonStyle }, '打开'),
           h('button', { onClick: () => setRefresh((n) => n + 1), style: buttonStyle }, '刷新')),
         h('div', { style: { display: 'flex', gap: 6 } },
-          ['overview', 'reader'].map((item) => h('button', {
+          [['overview', '概览'], ['reader', '阅读'], ['graph', '图谱']].map(([item, label]) => h('button', {
             key: item, onClick: () => setTab(item),
             style: { ...buttonStyle, background: tab === item ? 'var(--dsw-alias-bg-layer-2)' : 'transparent' },
-          }, item === 'overview' ? '概览' : '阅读'))),
+          }, label))),
         error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 13 } }, error) : null,
         h('div', { style: { flex: 1, minHeight: 0, overflow: 'auto' } },
-          tab === 'overview' ? h(Overview, { state, log }) : h(Reader, { project })))
+          tab === 'overview' ? h(Overview, { state, log })
+            : tab === 'reader' ? h(Reader, { project })
+              : h(GraphView, { project })))
     }
 
     const buttonStyle = {

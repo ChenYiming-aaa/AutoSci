@@ -88,7 +88,10 @@ export class EngineSupervisor {
     if (this.disposed) throw new Error('AutoSci engine supervisor is disposed')
     const key = this.privateKey(workspace)
     const current = this.engines.get(key)
-    if (current && current.status === 'ready' && !current.child.killed) return current
+    if (current) {
+      if (current.status === 'ready' && !current.child.killed) return current
+      if (current.promise) return current.promise
+    }
     if (current) this.stop(key)
 
     const token = randomBytes(32).toString('hex')
@@ -99,7 +102,7 @@ export class EngineSupervisor {
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
-    const instance = { child, token, url: null, status: 'starting', stderr: '' }
+    const instance = { child, token, url: null, status: 'starting', stderr: '', promise: null }
     this.engines.set(key, instance)
 
     if (child.stderr) {
@@ -137,6 +140,7 @@ export class EngineSupervisor {
         rejectReady(new Error(`engine exited before ready (code ${code})\n${instance.stderr}`))
       })
     })
+    instance.promise = ready
 
     try {
       return await ready
@@ -150,10 +154,15 @@ export class EngineSupervisor {
     const instance = this.engines.get(key)
     if (!instance) return
     this.engines.delete(key)
+    instance.status = 'stopped'
     try {
-      instance.child.kill()
+      instance.child.kill('SIGKILL')
     } catch {
-      // ignore
+      try {
+        instance.child.kill()
+      } catch {
+        // ignore
+      }
     }
   }
 
