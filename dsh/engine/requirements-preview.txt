@@ -1,0 +1,4 @@
+# Research view preview support (optional; bootstrap installs this after requirements.txt).
+python-docx>=1.1
+openpyxl>=3.1
+python-pptx>=0.6

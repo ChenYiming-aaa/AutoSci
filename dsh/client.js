@@ -60,23 +60,28 @@ window.__ModuleLoader__.load({
       return fetch(input, init)
     }
 
-    async function getJson(path) {
+    function apiUrl(path, params = {}) {
       const base = hostBase()
-      let url = base && path.startsWith('/') ? `${base}${path}` : path
-      const boot = autosciBoot()
-      if (boot && boot.token) {
-        try {
-          const parsed = new URL(url, base || undefined)
-          parsed.searchParams.set('token', String(boot.token))
-          url = parsed.href
-        } catch {}
+      const url = new URL(base && path.startsWith('/') ? `${base}${path}` : path, base || undefined)
+      for (const [key, value] of Object.entries(params)) {
+        if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value))
       }
+      const boot = autosciBoot()
+      if (boot && boot.token) url.searchParams.set('token', String(boot.token))
+      return url.href
+    }
+
+    async function requestJson(url) {
       const response = await requestFetch(url, { cache: 'no-store', credentials: 'omit' })
       const text = await response.text()
       let data
       try { data = text ? JSON.parse(text) : {} } catch { data = { error: text } }
       if (!response.ok) throw new Error(`${data.error || 'request failed'} (${response.status}) ${url}`)
       return data
+    }
+
+    async function getJson(path) {
+      return requestJson(apiUrl(path))
     }
 
     function projectQuery(project) {
@@ -225,9 +230,15 @@ window.__ModuleLoader__.load({
       Summary: '#e2e8f0', foundations: '#94a3b8',
     }
 
+    const EDGE_COLORS = {
+      uses_concept: '#38bdf8', addresses_gap: '#f472b6', tested_by: '#22d3ee',
+      supports: '#34d399', contradicts: '#f87171', related_to: '#a78bfa',
+    }
+
     function GraphView({ project }) {
       const [graph, setGraph] = useState(null)
       const [error, setError] = useState('')
+      const [zoom, setZoom] = useState(1)
       useEffect(() => {
         let alive = true
         setError('')
@@ -238,64 +249,182 @@ window.__ModuleLoader__.load({
       }, [project])
 
       const layout = useMemo(() => {
-        const nodes = (graph?.nodes || []).slice(0, 220)
-        const width = 760, height = 520
+        const nodes = (graph?.nodes || []).slice(0, 240)
+        const width = 900, height = 560
+        const anchors = {
+          papers: [width * 0.2, height * 0.38], concepts: [width * 0.5, height * 0.5],
+          ideas: [width * 0.8, height * 0.38], methods: [width * 0.3, height * 0.76],
+          experiments: [width * 0.68, height * 0.76], topics: [width * 0.5, height * 0.16],
+          Summary: [width * 0.86, height * 0.64], foundations: [width * 0.12, height * 0.64],
+        }
         const positions = new Map()
+        const degree = new Map()
+        for (const edge of graph?.edges || []) {
+          degree.set(edge.from, (degree.get(edge.from) || 0) + 1)
+          degree.set(edge.to, (degree.get(edge.to) || 0) + 1)
+        }
         nodes.forEach((node, index) => {
-          const angle = (index / Math.max(1, nodes.length)) * Math.PI * 2
-          positions.set(node.id, {
-            x: width / 2 + Math.cos(angle) * (140 + (index % 7) * 18),
-            y: height / 2 + Math.sin(angle) * (110 + (index % 5) * 16),
-          })
+          const [ax, ay] = anchors[node.kind] || [width / 2, height / 2]
+          const angle = index * 2.399963
+          const radius = 24 + (index % 5) * 16
+          positions.set(node.id, { x: ax + Math.cos(angle) * radius, y: ay + Math.sin(angle) * radius })
         })
         const edges = (graph?.edges || []).filter((edge) => positions.has(edge.from) && positions.has(edge.to))
-        for (let step = 0; step < 90; step++) {
-          const alpha = 1 - step / 90
+        for (let step = 0; step < 180; step++) {
+          const alpha = 1 - step / 180
           nodes.forEach((a, i) => {
             const pa = positions.get(a.id)
             nodes.forEach((b, j) => {
               if (i >= j) return
               const pb = positions.get(b.id)
-              const dx = pa.x - pb.x, dy = pa.y - pb.y
-              const dist = Math.max(8, Math.hypot(dx, dy))
-              const push = (900 / (dist * dist)) * alpha
+              let dx = pa.x - pb.x, dy = pa.y - pb.y
+              let dist = Math.hypot(dx, dy)
+              if (dist < 0.5) { dx = (i - j) * 0.7 + 0.3; dy = (j - i) * 0.5 + 0.2; dist = 0.8 }
+              const push = Math.min(24, 2600 / (dist * dist)) * alpha
               pa.x += (dx / dist) * push; pa.y += (dy / dist) * push
               pb.x -= (dx / dist) * push; pb.y -= (dy / dist) * push
             })
-            pa.x += (width / 2 - pa.x) * 0.002
-            pa.y += (height / 2 - pa.y) * 0.002
-            pa.x = Math.max(24, Math.min(width - 24, pa.x))
-            pa.y = Math.max(24, Math.min(height - 24, pa.y))
+            const [ax, ay] = anchors[a.kind] || [width / 2, height / 2]
+            pa.x += (ax - pa.x) * 0.012
+            pa.y += (ay - pa.y) * 0.012
+            pa.x = Math.max(40, Math.min(width - 120, pa.x))
+            pa.y = Math.max(30, Math.min(height - 24, pa.y))
           })
           edges.forEach((edge) => {
             const pa = positions.get(edge.from), pb = positions.get(edge.to)
             const dx = pb.x - pa.x, dy = pb.y - pa.y
-            pa.x += dx * 0.012; pa.y += dy * 0.012
-            pb.x -= dx * 0.012; pb.y -= dy * 0.012
+            const dist = Math.max(1, Math.hypot(dx, dy))
+            const pull = Math.min(6, (dist - 110) * 0.012) * alpha
+            pa.x += (dx / dist) * pull; pa.y += (dy / dist) * pull
+            pb.x -= (dx / dist) * pull; pb.y -= (dy / dist) * pull
           })
         }
-        return { nodes, edges, positions, width, height }
+        return { nodes, edges, positions, width, height, degree }
       }, [graph])
 
       if (error) return h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 13 } }, error)
       if (!graph) return h('div', { style: muted }, '加载图谱…')
+      if (!layout.nodes.length) return h('div', { style: muted }, '图谱为空；先入库论文并连概念。')
+      const kinds = [...new Set(layout.nodes.map((node) => node.kind))]
       return h('div', { style: { ...surface, padding: 12 } },
-        h('div', { style: { display: 'flex', gap: 12, marginBottom: 8, fontSize: 12, ...muted } },
-          h('span', null, `节点 ${graph.totalNodes} · 边 ${graph.totalEdges}`),
-          h('span', null, `显示 ${layout.nodes.length} 个节点`)),
-        h('svg', { viewBox: `0 0 ${layout.width} ${layout.height}`, style: { width: '100%', height: 'auto', display: 'block' } },
-          layout.edges.map((edge, index) => {
-            const a = layout.positions.get(edge.from), b = layout.positions.get(edge.to)
-            if (!a || !b) return null
-            return h('line', { key: `e-${index}`, x1: a.x, y1: a.y, x2: b.x, y2: b.y,
-              stroke: 'var(--dsw-alias-border-l1)', strokeWidth: 1, opacity: 0.7 })
-          }),
-          layout.nodes.map((node) => {
-            const p = layout.positions.get(node.id)
-            return h('g', { key: node.id },
-              h('circle', { cx: p.x, cy: p.y, r: 6, fill: KIND_COLORS[node.kind] || '#94a3b8', opacity: 0.95 }),
-              h('title', null, `${node.kind}/${node.id.split('/').slice(1).join('/')}\n${node.label || ''}`))
-          })))
+        h('div', { style: { display: 'flex', gap: 12, marginBottom: 8, fontSize: 12, alignItems: 'center', flexWrap: 'wrap' } },
+          h('span', { style: muted }, `节点 ${graph.totalNodes} · 边 ${graph.totalEdges}`),
+          h('button', { onClick: () => setZoom((value) => Math.min(2.2, value + 0.2)), style: buttonStyle }, '+'),
+          h('button', { onClick: () => setZoom((value) => Math.max(0.5, value - 0.2)), style: buttonStyle }, '−'),
+          h('button', { onClick: () => setZoom(1), style: buttonStyle }, '重置'),
+          h('span', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+            kinds.map((kind) => h('span', { key: kind, style: { display: 'inline-flex', alignItems: 'center', gap: 4, ...muted } },
+              h('i', { style: { width: 8, height: 8, borderRadius: 99, background: KIND_COLORS[kind] || '#94a3b8', display: 'inline-block' } }), kind)))),
+        h('svg', { viewBox: `0 0 ${layout.width} ${layout.height}`, style: { width: '100%', height: 560, display: 'block' } },
+          h('defs', null,
+            Object.entries(EDGE_COLORS).map(([type, color]) => h('marker', {
+              key: type, id: `arrow-${type}`, viewBox: '0 0 10 10', refX: 9, refY: 5,
+              markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse',
+            }, h('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: color })))),
+          h('g', { transform: `translate(${layout.width / 2 * (1 - zoom)} ${layout.height / 2 * (1 - zoom)}) scale(${zoom})` },
+            layout.edges.map((edge, index) => {
+              const a = layout.positions.get(edge.from), b = layout.positions.get(edge.to)
+              if (!a || !b) return null
+              const color = EDGE_COLORS[edge.type] || '#64748b'
+              return h('line', { key: `e-${index}`, x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+                stroke: color, strokeWidth: 1.4, opacity: 0.65,
+                strokeDasharray: edge.type === 'addresses_gap' ? '5 4' : undefined,
+                markerEnd: `url(#arrow-${edge.type})` })
+            }),
+            layout.nodes.map((node) => {
+              const p = layout.positions.get(node.id)
+              const radius = 6 + Math.min(8, (layout.degree.get(node.id) || 0) * 2)
+              const label = String(node.label || node.id.split('/').slice(1).join('/'))
+              return h('g', { key: node.id },
+                h('circle', { cx: p.x, cy: p.y, r: radius, fill: KIND_COLORS[node.kind] || '#94a3b8', opacity: 0.95 }),
+                h('text', { x: p.x + radius + 5, y: p.y + 4, fontSize: 11,
+                  fill: 'var(--dsw-alias-label-secondary)', style: { pointerEvents: 'none' } },
+                  label.length > 24 ? `${label.slice(0, 23)}…` : label),
+                h('title', null, `${node.kind}/${node.id.split('/').slice(1).join('/')}\n${node.label || ''}`))
+            }))))
+    }
+
+    const RAW_PREVIEW = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico', 'pdf', 'html', 'htm'])
+
+    function FilesView({ project }) {
+      const [dir, setDir] = useState('')
+      const [entries, setEntries] = useState([])
+      const [selected, setSelected] = useState(null)
+      const [loading, setLoading] = useState(false)
+      const [error, setError] = useState('')
+
+      useEffect(() => {
+        if (!project) return
+        let alive = true
+        setError(''); setLoading(true)
+        getJson(`/autosci/api/files?project=${encodeURIComponent(project)}&path=${encodeURIComponent(dir)}`)
+          .then((data) => { if (alive) setEntries(data.entries || []) })
+          .catch((err) => { if (alive) { setEntries([]); setError(String(err.message || err)) } })
+          .finally(() => { if (alive) setLoading(false) })
+        return () => { alive = false }
+      }, [project, dir])
+
+      const open = async (entry) => {
+        if (entry.kind === 'dir') { setDir(entry.path); setSelected(null); return }
+        const ext = (entry.name.split('.').pop() || '').toLowerCase()
+        if (RAW_PREVIEW.has(ext)) {
+          const kind = ext === 'pdf' ? 'pdf' : (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico'].includes(ext) ? 'image' : 'html-raw')
+          setSelected({ path: entry.path, preview: { kind, url: apiUrl('/autosci/api/file', { project, path: entry.path }) } })
+          return
+        }
+        setSelected({ path: entry.path, loading: true })
+        try {
+          const preview = await requestJson(apiUrl('/autosci/api/file', { project, path: entry.path }))
+          setSelected({ path: entry.path, preview })
+        } catch (err) {
+          setSelected({ path: entry.path, error: String(err.message || err) })
+        }
+      }
+
+      const crumbs = dir ? dir.split('/') : []
+      const breadcrumb = h('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', fontSize: 12, alignItems: 'center' } },
+        h('button', { onClick: () => { setDir(''); setSelected(null) }, style: buttonStyle }, '项目根目录'),
+        crumbs.map((part, index) => h('span', { key: index, style: { display: 'contents' } },
+          h('span', { style: muted }, '/'),
+          h('button', {
+            onClick: () => { setDir(crumbs.slice(0, index + 1).join('/')); setSelected(null) },
+            style: buttonStyle,
+          }, part))))
+
+      const previewBody = () => {
+        if (!selected) return h('div', { style: muted }, '从左侧选择文件；代码、Markdown、PDF、图片、HTML、DOCX、XLSX、PPTX、CSV、Notebook 可直接预览。')
+        if (selected.loading) return h('div', { style: muted }, '加载预览…')
+        if (selected.error) return h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 13 } }, selected.error)
+        const preview = selected.preview || {}
+        const fileUrl = apiUrl('/autosci/api/file', { project, path: selected.path })
+        if (preview.kind === 'image') return h('img', { src: fileUrl, alt: selected.path, style: { maxWidth: '100%', maxHeight: '75vh', display: 'block', margin: 'auto' } })
+        if (preview.kind === 'pdf') return h('iframe', { src: fileUrl, title: selected.path, style: { width: '100%', height: '75vh', border: 0 } })
+        if (preview.kind === 'html-raw') return h('iframe', { src: fileUrl, title: selected.path, sandbox: '', style: { width: '100%', height: '75vh', border: 0, background: '#fff' } })
+        if (preview.kind === 'text') return h('pre', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12, lineHeight: 1.55, margin: 0 } }, preview.text)
+        if (preview.kind === 'html') return h('div', { className: 'autosci-preview', dangerouslySetInnerHTML: { __html: preview.html || '' } })
+        if (preview.kind === 'binary') return h('div', null,
+          h('div', { style: muted }, '该格式暂不支持内嵌预览，可下载或在本机打开。'),
+          h('a', { href: fileUrl, target: '_blank', rel: 'noreferrer', style: { ...accent } }, '下载 / 打开文件'))
+        return h('div', { style: muted }, '未知预览类型')
+      }
+
+      return h('div', { style: { display: 'grid', gridTemplateColumns: '300px 1fr', gap: 12, minHeight: 0 } },
+        h('style', null, `.autosci-preview table{border-collapse:collapse;font-size:12px;margin:8px 0;width:100%} .autosci-preview th,.autosci-preview td{border:1px solid var(--dsw-alias-border-l1);padding:4px 6px;text-align:left;vertical-align:top} .autosci-preview h3{margin:12px 0 4px} .autosci-preview p{margin:4px 0} .autosci-preview .muted{color:var(--dsw-alias-label-secondary)}`),
+        h('div', { style: { ...surface, padding: 8, overflow: 'auto' } },
+          breadcrumb,
+          error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12, marginTop: 8 } }, error) : null,
+          loading ? h('div', { style: { ...muted, fontSize: 12, marginTop: 8 } }, '加载中…') : null,
+          entries.map((entry) => h('div', {
+            key: entry.path,
+            onClick: () => open(entry),
+            style: { display: 'flex', justifyContent: 'space-between', gap: 8, padding: '6px 8px', borderRadius: 6,
+              cursor: 'pointer', fontSize: 12, borderBottom: '1px solid var(--dsw-alias-border-l1)' },
+          },
+            h('span', null, `${entry.kind === 'dir' ? '📁' : '📄'} ${entry.name}`),
+            entry.kind === 'file' ? h('span', { style: muted }, entry.size > 1024 ? `${Math.round(entry.size / 1024)} KB` : `${entry.size} B`) : null))),
+        h('div', { style: { ...surface, padding: 16, overflow: 'auto', minHeight: 0 } },
+          selected ? h('div', { style: { fontSize: 12, ...muted, marginBottom: 8 } }, selected.path) : null,
+          previewBody()))
     }
 
     function ResearchView() {
@@ -344,7 +473,7 @@ window.__ModuleLoader__.load({
           h('button', { onClick: save, style: buttonStyle }, '打开'),
           h('button', { onClick: () => setRefresh((n) => n + 1), style: buttonStyle }, '刷新')),
         h('div', { style: { display: 'flex', gap: 6 } },
-          [['overview', '概览'], ['reader', '阅读'], ['graph', '图谱']].map(([item, label]) => h('button', {
+          [['overview', '概览'], ['reader', '阅读'], ['files', '文件'], ['graph', '图谱']].map(([item, label]) => h('button', {
             key: item, onClick: () => setTab(item),
             style: { ...buttonStyle, background: tab === item ? 'var(--dsw-alias-bg-layer-2)' : 'transparent' },
           }, label))),
@@ -353,7 +482,8 @@ window.__ModuleLoader__.load({
           h(Boundary, null,
             tab === 'overview' ? h(Overview, { state, log })
               : tab === 'reader' ? h(Reader, { project })
-                : h(GraphView, { project }))))
+                : tab === 'files' ? h(FilesView, { project })
+                  : h(GraphView, { project }))))
     }
 
     function Settings() {

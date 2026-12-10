@@ -78,6 +78,59 @@ export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    path: '/autosci/api/files',
+    resource: async (request, peer) => {
+      if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
+      const url = new URL(request.url)
+      const project = url.searchParams.get('project') || config.defaultProject
+      if (!project) return json(400, { error: 'missing project query parameter' })
+      try {
+        return json(200, await supervisor.call(project, 'files', { path: url.searchParams.get('path') || '' }))
+      } catch (error) {
+        return json(500, { error: String(error?.message || error) })
+      }
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/autosci/api/file',
+    resource: async (request, peer) => {
+      if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
+      const url = new URL(request.url)
+      const project = url.searchParams.get('project') || config.defaultProject
+      const rel = url.searchParams.get('path') || ''
+      if (!project) return json(400, { error: 'missing project query parameter' })
+      try {
+        const preview = await supervisor.call(project, 'filePreview', { path: rel })
+        if (preview.kind === 'image' || preview.kind === 'pdf' || preview.kind === 'html-raw' || preview.kind === 'binary') {
+          const [{ readFile }, pathModule] = await Promise.all([import('node:fs/promises'), import('node:path')])
+          const root = pathModule.resolve(project)
+          const target = pathModule.resolve(root, rel)
+          if (target !== root && !target.startsWith(root + pathModule.sep)) {
+            return json(400, { error: 'path escapes the workspace' })
+          }
+          const stat = await (await import('node:fs/promises')).stat(target)
+          if (stat.size > 40 * 1024 * 1024) return json(413, { error: 'file larger than 40 MiB' })
+          const bytes = await readFile(target)
+          return new Response(bytes, {
+            headers: {
+              'content-type': preview.mime || 'application/octet-stream',
+              'content-disposition': 'inline',
+              'access-control-allow-origin': '*',
+              'cache-control': 'no-store',
+            },
+          })
+        }
+        return json(200, preview)
+      } catch (error) {
+        return json(500, { error: String(error?.message || error) })
+      }
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
     path: '/autosci/api/health',
     resource: async (request, peer) => {
       if (!authorized(request, peer)) return json(403, { error: 'forbidden' })

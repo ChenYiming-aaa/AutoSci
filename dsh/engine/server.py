@@ -21,6 +21,7 @@ from pathlib import Path
 
 from .workspace import Workspace
 from .contract import EngineError
+from . import preview as P
 
 MAX_BODY = 16 * 1024 * 1024
 
@@ -97,6 +98,10 @@ class Rpc:
                                   dry_run=bool(p.get("dryRun", False)))
         if method == "init":
             return self.ws.init(p.get("topic", ""))
+        if method == "files":
+            return P.list_dir(self.ws.project, p.get("path", ""))
+        if method == "filePreview":
+            return P.preview_file(self.ws.project, p.get("path", ""))
         raise EngineError("E_UNKNOWN_METHOD", f"unknown method: {method}")
 
 

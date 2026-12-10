@@ -33,6 +33,11 @@ def main() -> int:
         print(json.dumps({"event": "pip-install", "requirements": str(requirements)}), flush=True)
         subprocess.check_call([str(python), "-m", "pip", "install", "--quiet",
                                "--disable-pip-version-check", "-r", str(requirements)])
+    preview = REPO / "dsh" / "engine" / "requirements-preview.txt"
+    if preview.exists():
+        print(json.dumps({"event": "pip-install-preview", "requirements": str(preview)}), flush=True)
+        subprocess.check_call([str(python), "-m", "pip", "install", "--quiet",
+                               "--disable-pip-version-check", "-r", str(preview)])
     code = """
 import importlib, json, sys
 missing = []
