@@ -145,6 +145,115 @@ window.__ModuleLoader__.load({
         h('div', { style: { fontSize: 12, ...muted } }, label))
     }
 
+    function DashboardCard({ title, children, extra }) {
+      return h('div', { style: { ...surface, padding: 12, minWidth: 0 } },
+        h('div', { style: { display: 'flex', alignItems: 'center', marginBottom: 8 } },
+          h('strong', { style: { fontSize: 13 } }, title),
+          h('span', { style: { flex: 1 } }),
+          extra || null),
+        children)
+    }
+
+    function DashboardView({ project }) {
+      const [data, setData] = useState(null)
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
+      const [checkpoint, setCheckpoint] = useState(null)
+      const [refresh, setRefresh] = useState(0)
+      useEffect(() => {
+        if (!project) return
+        let alive = true
+        setError('')
+        getJson(`/autosci/api/dashboard?project=${encodeURIComponent(project)}`)
+          .then((value) => { if (alive) setData(value) })
+          .catch((err) => { if (alive) setError(String(err.message || err)) })
+        return () => { alive = false }
+      }, [project, refresh])
+      useEffect(() => {
+        if (!project) return
+        const timer = setInterval(() => setRefresh((value) => value + 1), 6000)
+        return () => clearInterval(timer)
+      }, [project])
+      const copy = async (text) => {
+        try { await navigator.clipboard.writeText(text); setNotice('已复制到剪贴板，粘贴到对话里执行') } catch { setNotice('复制失败，请手动复制') }
+        setTimeout(() => setNotice(''), 2200)
+      }
+      const openCheckpoint = async (name) => {
+        try {
+          const value = await getJson(`/autosci/api/checkpoints?project=${encodeURIComponent(project)}&name=${encodeURIComponent(name)}`)
+          setCheckpoint(value)
+        } catch (err) { setError(String(err.message || err)) }
+      }
+      if (error) return h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 13 } }, error)
+      if (!data) return h('div', { style: { ...muted, padding: 16 } }, '加载仪表盘…')
+      const counts = data.counts || {}
+      const experiments = data.experiments || []
+      const ideas = data.ideas || []
+      const methods = data.methods || []
+      const log = data.log?.entries || []
+      const methodTypes = {}
+      for (const method of methods) methodTypes[method.type || 'other'] = (methodTypes[method.type || 'other'] || 0) + 1
+      const statusOrder = ['planned', 'running', 'completed', 'abandoned']
+      const ideaOrder = ['proposed', 'in_progress', 'tested', 'validated', 'failed']
+      const quick = [
+        ['体检', '请对当前科研工作区执行 autosci_lint（fix=false），按严重度汇报问题。'],
+        ['上下文', '请生成 autosci_context purpose=ideation，并总结当前研究方向、开放问题与下一步。'],
+        ['找论文', '请用 autosci_discover 检索当前方向最近的工作，给出 5 篇候选及入库建议。'],
+        ['入库', '请把 raw/papers 里最相关的一篇论文用 autosci_ingest 入库，并连接概念。'],
+        ['周报', '请生成本周科研周报，写入 outputs/weekly-<日期>.md。'],
+      ]
+      const cards = [
+        h(DashboardCard, { title: 'Git', extra: h('button', { onClick: () => setRefresh((value) => value + 1), style: { ...buttonStyle, padding: '2px 7px' } }, '刷新') },
+          h('div', { style: { fontSize: 12 } }, data.git?.isRepo ? `${data.git.branch || '?'} @ ${data.git.head || '?'}${data.git.dirty ? ' · 有未提交改动' : ' · clean'}` : '未初始化 Git'),
+          h('div', { style: { fontSize: 11, ...muted, marginTop: 4 } }, data.git?.defaultBranch ? `默认分支 ${data.git.defaultBranch}` : '')),
+        h(DashboardCard, { title: '方法 · 按类型' },
+          Object.keys(methodTypes).length ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
+            Object.entries(methodTypes).map(([type, count]) => h('span', { key: type, style: { fontSize: 11, padding: '3px 8px', borderRadius: 999, background: 'var(--dsw-alias-bg-layer-2)' } }, `${type} ${count}`))) : h('span', { style: muted }, '暂无方法页')),
+        h(DashboardCard, { title: '想法流水线' },
+          h('div', { style: { display: 'grid', gridTemplateColumns: `repeat(${ideaOrder.length}, minmax(0, 1fr))`, gap: 6 } },
+            ideaOrder.map((status) => h('div', { key: status, style: { background: 'var(--dsw-alias-bg-layer-1)', borderRadius: 7, padding: 6, minHeight: 50 } },
+              h('div', { style: { fontSize: 10, ...muted, marginBottom: 4 } }, `${status} (${ideas.filter((item) => item.status === status).length})`),
+              ideas.filter((item) => item.status === status).slice(0, 4).map((item) => h('div', { key: item.slug, style: { fontSize: 10.5, padding: '2px 0' } }, item.title)))))),
+        h(DashboardCard, { title: '实验' },
+          experiments.length ? h('table', { style: { borderCollapse: 'collapse', width: '100%', fontSize: 11 } },
+            h('thead', null, h('tr', null, ['实验', '状态', '指标'].map((head) => h('th', { key: head, style: { textAlign: 'left', borderBottom: '1px solid var(--dsw-alias-border-l1)', padding: '3px 4px', ...muted } }, head)))),
+            h('tbody', null, experiments.slice(0, 12).map((item) => h('tr', { key: item.slug },
+              h('td', { style: { padding: '3px 4px', borderBottom: '1px solid var(--dsw-alias-border-l1)' } }, item.title),
+              h('td', { style: { padding: '3px 4px', borderBottom: '1px solid var(--dsw-alias-border-l1)' } }, item.status),
+              h('td', { style: { padding: '3px 4px', borderBottom: '1px solid var(--dsw-alias-border-l1)', ...muted } }, (item.metrics || []).join(', '))))))
+            : h('span', { style: muted }, '暂无实验')),
+        h(DashboardCard, { title: '开放问题' },
+          data.openQuestions ? h('div', { style: { maxHeight: 240, overflow: 'auto', fontSize: 12 } }, h(Markdown, { text: data.openQuestions })) : h('span', { style: muted }, '暂无 open_questions.md')),
+        h(DashboardCard, { title: '最近日志' },
+          log.length ? h('div', { style: { maxHeight: 240, overflow: 'auto', fontSize: 11 } }, log.slice().reverse().map((entry, index) => h('div', { key: index, style: { padding: '2px 0', borderBottom: '1px solid var(--dsw-alias-border-l1)', ...muted } }, `[${entry.date}] ${entry.text}`))) : h('span', { style: muted }, '暂无日志')),
+        h(DashboardCard, { title: '快捷动作（复制到对话）' },
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
+            quick.map(([label, prompt]) => h('button', { key: label, onClick: () => copy(prompt), style: { ...buttonStyle, padding: '3px 9px', fontSize: 11 } }, label))),
+          h('div', { style: { ...muted, fontSize: 10.5, marginTop: 6 } }, '与原版 dashboard 的 quick actions 对齐：这里复制 skill 指令，粘贴到会话执行。')),
+        h(DashboardCard, { title: `Checkpoints (${(data.checkpoints || []).length})` },
+          (data.checkpoints || []).length ? h('div', { style: { maxHeight: 200, overflow: 'auto' } },
+            data.checkpoints.map((item) => h('div', { key: item.name, onClick: () => openCheckpoint(item.name), style: { fontSize: 11, padding: '3px 0', cursor: 'pointer', borderBottom: '1px solid var(--dsw-alias-border-l1)' } }, item.name))) : h('span', { style: muted }, '暂无 discover checkpoint')),
+      ]
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+        notice ? h('div', { style: { position: 'fixed', right: 24, bottom: 24, zIndex: 100, padding: '8px 12px', borderRadius: 8, background: 'var(--dsw-alias-bg-overlay)', border: '1px solid var(--dsw-alias-border-l1)', fontSize: 12 } }, notice) : null,
+        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 8 } },
+          [['papers', '论文'], ['concepts', '概念'], ['topics', '主题'], ['ideas', '想法'], ['methods', '方法'], ['experiments', '实验'], ['people', '人物'], ['edges', '边']].map(([key, label]) =>
+            h('div', { key, style: { ...surface, padding: 10 } },
+              h('div', { style: { fontSize: 22, fontWeight: 700 } }, counts[key] || 0),
+              h('div', { style: { fontSize: 11, ...muted } }, label)))),
+        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 10, alignItems: 'start' } }, cards),
+        checkpoint ? h('div', { style: { ...surface, padding: 12 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 } },
+            h('strong', null, checkpoint.name),
+            h('span', { style: { flex: 1 } }),
+            h('button', { onClick: () => setCheckpoint(null), style: buttonStyle }, '关闭')),
+          h('pre', { style: { maxHeight: 320, overflow: 'auto', fontSize: 11, whiteSpace: 'pre-wrap' } }, JSON.stringify(checkpoint.data, null, 2))) : null,
+        h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 11, ...muted } },
+          h('span', null, `项目：${project}`),
+          h('span', null, '· 每 6 秒自动刷新')))
+
+    }
+
     function Overview({ state, log }) {
       if (!state) return null
       const counts = state.counts || {}
@@ -232,7 +341,10 @@ window.__ModuleLoader__.load({
             h(Markdown, { text: page.body || '' }),
             page.outEdges?.length ? h('div', { style: { marginTop: 12, fontSize: 12 } },
               h('strong', null, '出边'), h('ul', null, page.outEdges.map((edge, index) =>
-                h('li', { key: index }, `${edge.type} → ${edge.to}`)))) : null)
+                h('li', { key: index }, `${edge.type} → ${edge.to}`)))) : null,
+            page.backlinks?.length ? h('div', { style: { marginTop: 8, fontSize: 12 } },
+              h('strong', null, '入边'), h('ul', null, page.backlinks.map((edge, index) =>
+                h('li', { key: index }, `${edge.from} --${edge.type}-->`)))) : null)
           : h('div', { style: muted }, '从左侧选择一篇论文/概念/想法。')))
     }
 
@@ -1150,6 +1262,9 @@ window.__ModuleLoader__.load({
       const [tab, setTab] = useState('overview')
       const [focusRef, setFocusRef] = useState('')
       const [refresh, setRefresh] = useState(0)
+      const [query, setQuery] = useState('')
+      const [searchRows, setSearchRows] = useState([])
+      const [showSearch, setShowSearch] = useState(false)
 
       useEffect(() => {
         let alive = true
@@ -1168,6 +1283,17 @@ window.__ModuleLoader__.load({
         }).catch((err) => { if (alive) { setState(null); setError(String(err.message || err)) } })
         return () => { alive = false }
       }, [project, refresh])
+
+      useEffect(() => {
+        if (!project || query.trim().length < 2) { setSearchRows([]); return }
+        let alive = true
+        const timer = setTimeout(() => {
+          getJson(`/autosci/api/search?project=${encodeURIComponent(project)}&q=${encodeURIComponent(query.trim())}`)
+            .then((value) => { if (alive) setSearchRows(value.rows || []) })
+            .catch(() => { if (alive) setSearchRows([]) })
+        }, 180)
+        return () => { alive = false; clearTimeout(timer) }
+      }, [query, project])
 
       const save = () => {
         const value = draft.trim()
@@ -1192,10 +1318,32 @@ window.__ModuleLoader__.load({
             key: item, onClick: () => setTab(item),
             style: { ...buttonStyle, background: tab === item ? 'var(--dsw-alias-bg-layer-2)' : 'transparent' },
           }, label))),
+        h('div', { style: { position: 'relative' } },
+          h('input', {
+            value: query,
+            onChange: (event) => { setQuery(event.target.value); setShowSearch(true) },
+            onFocus: () => setShowSearch(true),
+            onKeyDown: (event) => { if (event.key === 'Escape') { setShowSearch(false); setQuery('') } },
+            placeholder: '搜索实体 / 跳转（论文、概念、想法、方法…）',
+            spellCheck: false,
+            style: { width: '100%', boxSizing: 'border-box', padding: '5px 10px', borderRadius: 8, fontSize: 12,
+              border: '1px solid var(--dsw-alias-border-l1)', background: 'var(--dsw-alias-bg-layer-1)', color: 'inherit' },
+          }),
+          showSearch && query.trim().length >= 2 ? h('div', { style: { position: 'absolute', zIndex: 20, top: '100%', left: 0, right: 0, marginTop: 4,
+            maxHeight: 260, overflow: 'auto', background: 'var(--dsw-alias-bg-overlay)', border: '1px solid var(--dsw-alias-border-l1)',
+            borderRadius: 8, boxShadow: '0 12px 30px rgba(0,0,0,.25)' } },
+            searchRows.length ? searchRows.map((row) => h('div', {
+              key: `${row.kind}/${row.slug}`,
+              onClick: () => { setFocusRef(`${row.kind}/${row.slug}`); setTab('reader'); setShowSearch(false); setQuery('') },
+              style: { padding: '6px 10px', fontSize: 12, cursor: 'pointer', borderBottom: '1px solid var(--dsw-alias-border-l1)' },
+            },
+              h('span', { style: { ...muted, fontSize: 10, marginRight: 6 } }, row.kind),
+              h('span', { style: { fontWeight: 600 } }, row.title || row.slug),
+              row.status ? h('span', { style: { ...muted, fontSize: 10, marginLeft: 6 } }, ` · ${row.status}`) : null)) : h('div', { style: { ...muted, padding: 10, fontSize: 12 } }, '没有匹配的实体')) : null),
         error ? h('div', { style: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 13 } }, error) : null,
         h('div', { style: { flex: 1, minHeight: 0, overflow: 'auto' } },
           h(Boundary, null,
-            tab === 'overview' ? h(Overview, { state, log })
+            tab === 'overview' ? h(DashboardView, { project })
               : tab === 'reader' ? h(Reader, { project, focusRef })
                 : tab === 'files' ? h(FilesView, { project })
                   : h(GraphView, { project, onOpen: (ref) => { setFocusRef(ref); setTab('reader') } }))))

@@ -142,6 +142,55 @@ export function registerRoutes(ctx, supervisor, config = {}, clientToken = '') {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
+    path: '/autosci/api/dashboard',
+    resource: async (request, peer) => {
+      if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
+      const url = new URL(request.url)
+      const project = url.searchParams.get('project') || config.defaultProject
+      if (!project) return json(400, { error: 'missing project query parameter' })
+      try {
+        return json(200, await supervisor.call(project, 'dashboard', {}, { timeoutMs: 30000 }))
+      } catch (error) {
+        return json(500, { error: String(error?.message || error) })
+      }
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/autosci/api/search',
+    resource: async (request, peer) => {
+      if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
+      const url = new URL(request.url)
+      const project = url.searchParams.get('project') || config.defaultProject
+      const query = url.searchParams.get('q') || ''
+      if (!project) return json(400, { error: 'missing project query parameter' })
+      try {
+        return json(200, await supervisor.call(project, 'searchAll', { query, limit: Number(url.searchParams.get('limit') || 80) }))
+      } catch (error) {
+        return json(500, { error: String(error?.message || error) })
+      }
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/autosci/api/checkpoints',
+    resource: async (request, peer) => {
+      if (!authorized(request, peer)) return json(403, { error: 'forbidden' })
+      const url = new URL(request.url)
+      const project = url.searchParams.get('project') || config.defaultProject
+      if (!project) return json(400, { error: 'missing project query parameter' })
+      try {
+        return json(200, await supervisor.call(project, 'checkpoints', { name: url.searchParams.get('name') || '' }))
+      } catch (error) {
+        return json(500, { error: String(error?.message || error) })
+      }
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
     path: '/autosci/api/health',
     resource: async (request, peer) => {
       if (!authorized(request, peer)) return json(403, { error: 'forbidden' })

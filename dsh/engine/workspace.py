@@ -367,6 +367,102 @@ class Workspace:
         sections = [line[3:].strip() for line in brief.splitlines() if line.startswith("## ")]
         return {"purpose": purpose, "brief": brief, "sections": sections, "truncated": len(brief) > max_chars}
 
+    def dashboard(self) -> dict:
+        counts = self.counts()
+
+        def rows(kind: str, pick, limit: int = 120):
+            out = []
+            for path, fm, _ in self._pages(kind):
+                item = {"slug": path.stem, "kind": kind}
+                item.update(pick(fm, path))
+                out.append(item)
+                if len(out) >= limit:
+                    break
+            return out
+
+        checkpoints = self.checkpoints()
+        open_questions = ""
+        gap_path = self.graph_dir / "open_questions.md"
+        if gap_path.exists():
+            open_questions = gap_path.read_text(encoding="utf-8")[:20000]
+        return {
+            "counts": counts,
+            "git": self.git_state(),
+            "methods": rows("methods", lambda fm, path: {
+                "name": fm.get("name") or fm.get("title") or path.stem,
+                "type": fm.get("type") or "other",
+                "tags": fm.get("tags") or [],
+            }),
+            "experiments": rows("experiments", lambda fm, path: {
+                "title": fm.get("title") or path.stem,
+                "status": fm.get("status") or "planned",
+                "linked_idea": fm.get("linked_idea"),
+                "metrics": fm.get("metrics") or [],
+                "key_result": fm.get("key_result"),
+            }),
+            "ideas": rows("ideas", lambda fm, path: {
+                "title": fm.get("title") or path.stem,
+                "status": fm.get("status") or "proposed",
+                "priority": fm.get("priority"),
+                "novelty_score": fm.get("novelty_score"),
+                "target_venue": fm.get("target_venue"),
+            }),
+            "papers": rows("papers", lambda fm, path: {
+                "title": fm.get("title") or path.stem,
+                "importance": fm.get("importance"),
+                "tags": fm.get("tags") or [],
+                "year": fm.get("year"),
+            }, 200),
+            "openQuestions": open_questions,
+            "log": self.log_tail(30),
+            "checkpoints": checkpoints.get("checkpoints", []),
+        }
+
+    def search_all(self, query: str = "", limit: int = 80) -> dict:
+        query = (query or "").strip().lower()
+        limit = max(1, min(int(limit or 80), 300))
+        rows = []
+        for kind in C.L.ENTITIES:
+            for path, fm, _ in self._pages(kind):
+                title = str(fm.get("title") or fm.get("name") or path.stem)
+                tags = " ".join(str(tag) for tag in (fm.get("tags") or []))
+                hay = f"{title} {path.stem} {tags} {fm.get('tldr', '')}".lower()
+                if query and query not in hay:
+                    continue
+                rows.append({"kind": kind, "slug": path.stem, "title": title,
+                             "status": fm.get("status"), "tags": fm.get("tags") or []})
+                if len(rows) >= limit:
+                    return {"rows": rows, "total": len(rows), "truncated": True, "query": query}
+        return {"rows": rows, "total": len(rows), "truncated": False, "query": query}
+
+    def checkpoints(self, name: str = "") -> dict:
+        directory = self.project / ".checkpoints"
+        if name:
+            if not re.match(r"^discover-[A-Za-z0-9._-]+\.json$", name):
+                raise EngineError("E_BAD_CHECKPOINT", "invalid checkpoint name")
+            path = (directory / name).resolve()
+            try:
+                path.relative_to(directory.resolve())
+            except ValueError:
+                raise EngineError("E_PATH", "path escapes checkpoints directory") from None
+            if not path.is_file():
+                raise EngineError("E_NOT_FOUND", f"checkpoint not found: {name}")
+            if path.stat().st_size > 2 * 1024 * 1024:
+                raise EngineError("E_TOO_LARGE", "checkpoint larger than 2 MiB")
+            try:
+                return {"name": name, "data": json.loads(path.read_text(encoding="utf-8", errors="replace"))}
+            except json.JSONDecodeError as exc:
+                raise EngineError("E_BAD_CHECKPOINT", f"invalid checkpoint JSON: {exc}") from exc
+        items = []
+        if directory.is_dir():
+            for path in sorted(directory.glob("discover-*.json"), key=lambda item: item.stat().st_mtime, reverse=True):
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                items.append({"name": path.name, "size": stat.st_size, "mtime": int(stat.st_mtime)})
+        return {"checkpoints": items}
+
     def graph(self, *, kinds: list[str] | None = None, edge_types: list[str] | None = None,
               limit: int = 500) -> dict:
         kinds = [C.normalize_kind(k) for k in kinds] if kinds else list(C.L.ENTITIES)

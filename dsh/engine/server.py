@@ -102,6 +102,12 @@ class Rpc:
             return P.list_dir(self.ws.project, p.get("path", ""))
         if method == "filePreview":
             return P.preview_file(self.ws.project, p.get("path", ""))
+        if method == "dashboard":
+            return self.ws.dashboard()
+        if method == "searchAll":
+            return self.ws.search_all(p.get("query", ""), int(p.get("limit", 80)))
+        if method == "checkpoints":
+            return self.ws.checkpoints(p.get("name", ""))
         raise EngineError("E_UNKNOWN_METHOD", f"unknown method: {method}")
 
 
