@@ -1,0 +1,13 @@
+# Workspace-level AutoSci preferences (non-secret).
+reviewer:
+  provider: ""        # empty = same as the main model
+  model: ""
+  max_rounds: 3
+
+git:
+  remote: origin
+  protected_branch: main
+  auto_pr: false
+
+ingest:
+  max_papers: 10

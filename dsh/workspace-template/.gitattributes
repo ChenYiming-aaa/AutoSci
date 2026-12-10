@@ -1,0 +1,9 @@
+# Append-only accumulators: keep both sides when parallel worktrees merge.
+wiki/log.md                  merge=union
+wiki/graph/edges.jsonl       merge=union
+wiki/graph/citations.jsonl   merge=union
+wiki/index.md                merge=union
+
+# Avoid CRLF churn in markdown/graph data.
+wiki/** text eol=lf
+raw/**  text eol=lf

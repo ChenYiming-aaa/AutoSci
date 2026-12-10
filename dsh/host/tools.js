@@ -1,0 +1,435 @@
+/**
+ * Model-facing tools. Each tool is a thin, validated RPC to the workspace
+ * engine; every registration is effect-owned so plugin unload removes it.
+ */
+
+function tool(ctx, definition) {
+  ctx.effect(() => ctx.tools.register(definition))
+}
+
+function jsonRender(value) {
+  return [{ type: 'text', text: JSON.stringify(value, null, 2) }]
+}
+
+const projectProperty = {
+  type: 'string',
+  description: '科研工作区绝对路径；省略时使用当前会话工作目录。',
+}
+
+export function registerTools(ctx, supervisor) {
+  const call = async (exec, project, method, params) => {
+    const workspace = await supervisor.workspaceFor(exec, project)
+    return supervisor.call(workspace, method, params)
+  }
+
+  tool(ctx, {
+    name: 'autosci_doctor',
+    description: '诊断 AutoSci 环境：插件目录、仓库根、Python 解释器、引擎服务是否可用。',
+    parameters: {
+      type: 'object',
+      properties: { project: projectProperty },
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (args, value) => jsonRender(value),
+    },
+    async execute(args, exec) {
+      const workspace = args.project ? await supervisor.workspaceFor(exec, args.project) : null
+      return {
+        ok: true,
+        pkgDir: supervisor.pkgDir,
+        repoRoot: supervisor.repoRoot,
+        python: supervisor.python,
+        pythonExists: supervisor.python ? (await import('node:fs')).existsSync(supervisor.python) : false,
+        workspace,
+        engine: 'spawned on first tool call',
+      }
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_status',
+    description: '读取当前科研工作区的状态：是否已初始化、实体计数、Git 分支/脏状态、引擎版本。',
+    parameters: {
+      type: 'object',
+      properties: { project: projectProperty },
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (args, value) => jsonRender(value),
+    },
+    async execute(args, exec) {
+      return call(exec, args.project, 'state', {})
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_init',
+    description: '初始化科研工作区：创建 wiki/ 目录脚手架（幂等）。已有页面不会被覆盖。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        topic: { type: 'string', description: '研究方向关键词，用于初始化日志。' },
+      },
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (args, value) => jsonRender(value),
+    },
+    async execute(args, exec) {
+      return call(exec, args.project, 'init', { topic: args.topic || '' })
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_search',
+    description: '检索科研工作区中的实体（论文/概念/主题/想法/方法/实验等），返回摘要行。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        kind: { type: 'string', description: '实体类型，如 papers、concepts、ideas；默认 papers。' },
+        query: { type: 'string', description: '标题/名称/slug 的子串。' },
+        field: { type: 'string', description: '按 frontmatter 字段过滤，需与 value 成对。' },
+        value: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 500 },
+      },
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (args, value) => jsonRender(value),
+    },
+    async execute(args, exec) {
+      return call(exec, args.project, 'list', {
+        kind: args.kind || 'papers', query: args.query || '',
+        field: args.field || '', value: args.value || '', limit: args.limit || 50,
+      })
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_get',
+    description: '读取一个实体页面：frontmatter、正文（可截断）、入边与出边。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        ref: { type: 'string', description: '实体引用：papers/foo、foo 或 wiki/papers/foo.md。' },
+        body: { type: 'boolean' },
+        maxChars: { type: 'integer', minimum: 500, maximum: 20000 },
+      },
+      required: ['ref'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (args, value) => jsonRender(value),
+    },
+    async execute(args, exec) {
+      return call(exec, args.project, 'get', {
+        ref: args.ref, body: args.body !== false, maxChars: args.maxChars || 8000,
+      })
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_create',
+    description: '创建一个实体页面（按 runtime schema 校验字段与默认值，使用模板正文）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        kind: { type: 'string', description: '实体类型，如 papers、concepts、ideas、experiments。' },
+        title: { type: 'string' },
+        fields: { type: 'object', additionalProperties: true },
+        body: { type: 'string' },
+        dryRun: { type: 'boolean' },
+      },
+      required: ['kind', 'title'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (args, value) => jsonRender(value),
+    },
+    async execute(args, exec) {
+      return call(exec, args.project, 'create', {
+        kind: args.kind, title: args.title, fields: args.fields || {},
+        body: args.body, dryRun: args.dryRun === true,
+      })
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_update',
+    description: '更新实体字段、追加列表字段，或按生命周期转移状态（会校验 schema 与合法转移）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        ref: { type: 'string' },
+        set: { type: 'object', additionalProperties: true },
+        append: { type: 'object', additionalProperties: true },
+        transition: { type: 'string' },
+        reason: { type: 'string' },
+        dryRun: { type: 'boolean' },
+      },
+      required: ['ref'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (args, value) => jsonRender(value),
+    },
+    async execute(args, exec) {
+      return call(exec, args.project, 'update', {
+        ref: args.ref, set: args.set, append: args.append,
+        transition: args.transition, reason: args.reason || '', dryRun: args.dryRun === true,
+      })
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_link',
+    description: '在两个实体之间建立类型化语义边或引文（校验端点、必填属性、对称去重）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        from: { type: 'string' },
+        to: { type: 'string' },
+        type: { type: 'string', description: '边类型，如 uses_concept、supports、cites。' },
+        evidence: { type: 'string' },
+        confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+        dryRun: { type: 'boolean' },
+      },
+      required: ['from', 'to', 'type'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (args, value) => jsonRender(value),
+    },
+    async execute(args, exec) {
+      return call(exec, args.project, 'link', {
+        from: args.from, to: args.to, type: args.type,
+        evidence: args.evidence || '', confidence: args.confidence || '',
+        dryRun: args.dryRun === true,
+      })
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_lint',
+    description: '运行契约校验（字段/枚举/断链/边/交叉引用），可选自动修复。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        fix: { type: 'boolean' },
+        dryRun: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (args, value) => jsonRender(value),
+    },
+    async execute(args, exec) {
+      return call(exec, args.project, 'lint', { fix: args.fix === true, dryRun: args.dryRun === true })
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_log',
+    description: '向 wiki/log.md 追加一条研究日志（append-only）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        message: { type: 'string' },
+        skill: { type: 'string' },
+      },
+      required: ['message'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (args, value) => jsonRender(value),
+    },
+    async execute(args, exec) {
+      return call(exec, args.project, 'log', { message: args.message, skill: args.skill || 'autosci' })
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_context',
+    description: '按用途（ideation/experiment/writing/review/general）生成带字符预算的上下文包。',
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        purpose: { type: 'string', enum: ['ideation', 'experiment', 'writing', 'review', 'general'] },
+        maxChars: { type: 'integer', minimum: 1000, maximum: 30000 },
+      },
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (args, value) => jsonRender(value),
+    },
+    async execute(args, exec) {
+      return call(exec, args.project, 'context', {
+        purpose: args.purpose || 'general', maxChars: args.maxChars || 8000,
+      })
+    },
+  })
+
+  const gitOutput = {
+    schema: { type: 'object', additionalProperties: true },
+    render: (args, value) => jsonRender(value),
+  }
+
+  tool(ctx, {
+    name: 'autosci_worktree',
+    description: '管理并行科研任务的 Git worktree：create/list/enter/remove/restore/prune。create 默认进入新 worktree。',
+    deferLoading: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        action: { type: 'string', enum: ['create', 'list', 'enter', 'remove', 'restore', 'prune'] },
+        name: { type: 'string', description: 'create 的分支/目录名，如 ingest/foo。' },
+        from: { type: 'string', description: 'create 的基线 revision，默认 HEAD。' },
+        path: { type: 'string', description: 'remove/enter/restore 的 worktree 路径。' },
+        branch: { type: 'string', description: 'restore 的分支名。' },
+        enter: { type: 'boolean', description: 'create 后是否切换会话 cwd，默认 true。' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: gitOutput,
+    async execute(args, exec) {
+      if (args.action === 'enter') {
+        if (!args.path) throw new Error('path is required for enter')
+        const wd = ctx.get('workingDirectory')
+        if (!wd) throw new Error('workingDirectory service is unavailable')
+        const cwd = await wd.set(exec.agent, args.path)
+        return { entered: true, cwd }
+      }
+      const result = await call(exec, args.project, 'worktree', {
+        action: args.action, name: args.name || '', from: args.from || '',
+        path: args.path || '', branch: args.branch || '',
+      })
+      if (args.action === 'create' && args.enter !== false) {
+        const wd = ctx.get('workingDirectory')
+        if (wd) {
+          const cwd = await wd.set(exec.agent, result.path)
+          result.entered = true
+          result.cwd = cwd
+        }
+      }
+      return result
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_git',
+    description: '科研项目 Git 操作：status/diff/log/branches/commit/checkout/remote。提交只经此工具，带审计。',
+    deferLoading: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        action: { type: 'string', enum: ['status', 'diff', 'log', 'branches', 'commit', 'checkout', 'remote'] },
+        message: { type: 'string' },
+        paths: { type: 'array', items: { type: 'string' } },
+        branch: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 200 },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: gitOutput,
+    async execute(args, exec) {
+      return call(exec, args.project, 'git', {
+        action: args.action, message: args.message || '', paths: args.paths,
+        branch: args.branch || '', limit: args.limit || 20,
+      })
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_merge',
+    description: '把若干 autosci/* 分支顺序合并进 base（默认 main），运行 dedup/rebuild/lint 后提交；冲突时返回清单并可用 abort 回滚。',
+    deferLoading: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        branches: { type: 'array', items: { type: 'string' } },
+        base: { type: 'string', description: '合并目标分支；省略时使用当前分支。' },
+        abort: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+    output: gitOutput,
+    async execute(args, exec) {
+      return call(exec, args.project, 'merge', {
+        branches: args.branches || [], base: args.base || '', abort: args.abort === true,
+      })
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_publish',
+    description: '推送分支到 origin，并可选创建 PR。默认不 force、不直推 main。',
+    deferLoading: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        branch: { type: 'string' },
+        push: { type: 'boolean' },
+        pr: { type: 'boolean' },
+        title: { type: 'string' },
+        body: { type: 'string' },
+        base: { type: 'string' },
+      },
+      required: ['branch'],
+      additionalProperties: false,
+    },
+    output: gitOutput,
+    async execute(args, exec) {
+      return call(exec, args.project, 'publish', {
+        branch: args.branch, push: args.push !== false, pr: args.pr === true,
+        title: args.title || '', body: args.body || '', base: args.base || 'main',
+      })
+    },
+  })
+
+  tool(ctx, {
+    name: 'autosci_archive',
+    description: '为里程碑打 tag，生成 audit manifest 与 git bundle（可离线校验）。要求工作区干净。',
+    deferLoading: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        project: projectProperty,
+        tag: { type: 'string' },
+        bundle: { type: 'boolean' },
+      },
+      required: ['tag'],
+      additionalProperties: false,
+    },
+    output: gitOutput,
+    async execute(args, exec) {
+      return call(exec, args.project, 'archive', { tag: args.tag, bundle: args.bundle !== false })
+    },
+  })
+}

@@ -1,0 +1,11 @@
+# Engine runtime
+.autosci/
+runs/
+raw/tmp/
+archive/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
